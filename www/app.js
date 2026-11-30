@@ -546,6 +546,7 @@ function onPointerMove(event) {
   drag.y = point.y;
   drag.hover = squareAt(event) || drag.hover;
   selected = drag.from;
+  event.preventDefault();
   drawBoard();
 }
 
@@ -553,13 +554,14 @@ function onPointerUp(event) {
   if (!drag || event.pointerId !== drag.pointer) return;
   const moved = drag.active;
   const from = drag.from;
-  const hover = squareAt(event);
+  const cancelled = event.type === "pointercancel";
+  const hover = cancelled ? "" : squareAt(event);
   drag = null;
   if (!moved) {
-    onBoardTap(event);
+    if (!cancelled) onBoardTap(event);
     return;
   }
-  if (hover && hover !== from) tryMove(from, hover);
+  if (hover && hover !== from) tryMove(from, hover, true);
   else {
     selected = "";
     drawBoard();
@@ -583,7 +585,7 @@ function onBoardTap(event) {
   }
 }
 
-function tryMove(from, to) {
+function tryMove(from, to, dragged) {
   const chapter = chapters[index];
   const expected = chapter.moves[ply];
   const chess = position();
@@ -618,7 +620,7 @@ function tryMove(from, to) {
     const stillHere = chapters[index] === chapter && ply >= startPly;
     if (!stillHere) return;
     if (ply < chapter.moves.length) message = "Your move.";
-    render({ animateFrom: startPly });
+    render({ animateFrom: dragged ? startPly + 1 : startPly });
   };
   if (choices.some((move) => move.promotion)) {
     const wanted = expected.promotion || "q";
