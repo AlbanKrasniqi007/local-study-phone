@@ -42,6 +42,7 @@ let gate = null;
 let lastMove = null;
 let slide = null;
 let slideToken = 0;
+let drag = null;
 
 const board = $("board");
 const ctx = board.getContext("2d");
@@ -210,8 +211,14 @@ function setSide(side) {
   render();
 }
 
+function closeSheet() {
+  $("sheet").hidden = true;
+}
+
 function showHome() {
   stopPlay();
+  closeSheet();
+  drag = null;
   current = null;
   $("home").hidden = false;
   $("study").hidden = true;
@@ -273,10 +280,12 @@ function paintStudy() {
   $("status").textContent = message;
   const learning = mode === "preview" || mode === "train" || gate;
   $("reps").textContent = learning && chapters[index] ? unlockText(current.progress, chapters, index) : "";
-  $("play").hidden = learning;
-  $("play-all").hidden = learning;
-  $("backward").hidden = learning;
-  $("forward").hidden = learning;
+  const analyzing = !learning;
+  for (const id of ["to-start", "backward", "forward", "to-end", "play", "play-all"]) $(id).disabled = !analyzing;
+  $("play").classList.toggle("is-playing", playing && !playAll);
+  $("play-all").classList.toggle("is-playing", playing && playAll);
+  $("play").setAttribute("aria-label", playing && !playAll ? "Pause" : "Play");
+  $("play-all").setAttribute("aria-label", playing && playAll ? "Pause" : "Play all");
   $("mode-watch").classList.toggle("mode-on", mode === "watch" && !gate);
   $("mode-preview").classList.toggle("mode-on", mode === "preview");
   $("mode-train").classList.toggle("mode-on", mode === "train" || Boolean(gate));
@@ -328,6 +337,7 @@ function drawBoard() {
   const before = move ? position(motion.at) : null;
   const slides = before && move ? slidingPieces(before, move) : [];
   const hidden = new Set(slides.map((item) => (motion.forward ? item.from : item.to)));
+  if (drag && drag.active) hidden.add(drag.from);
   const capture = before && move ? capturedPiece(before, move) : null;
   const progress = motion ? slide.progress : 1;
   const showCapture = Boolean(capture) && (motion.forward ? progress < 0.62 : progress >= 0.62);
@@ -346,6 +356,7 @@ function drawBoard() {
       ctx.fillStyle = light ? "#f0d9b5" : "#b58863";
       if (marked && (name === marked.from || name === marked.to)) ctx.fillStyle = light ? "#f6f669" : "#d6c93a";
       if (name === selected) ctx.fillStyle = "#f4e04d";
+      if (drag && drag.active && name === drag.hover) ctx.fillStyle = "#f6f669";
       ctx.fillRect(x, y, square, square);
       drawCoordinate(name, x, y, square, light, color);
       const capturedHere = capture && name === capture.square;
@@ -367,6 +378,7 @@ function drawBoard() {
       square,
     );
   }
+  if (drag && drag.active) drawPiece(drag.piece, drag.x - square / 2, drag.y - square / 2, square);
 }
 
 function drawPiece(piece, x, y, square) {
@@ -487,6 +499,71 @@ function squareAt(event) {
   const rank = Math.floor(((event.clientY - rect.top) / rect.height) * 8);
   if (file < 0 || rank < 0 || file > 7 || rank > 7) return "";
   return squareName(file, rank);
+}
+
+function boardPoint(event) {
+  const rect = board.getBoundingClientRect();
+  const span = squareCss * 8;
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * span,
+    y: ((event.clientY - rect.top) / rect.height) * span,
+  };
+}
+
+function onPointerDown(event) {
+  if (event.button !== 0 && event.pointerType === "mouse") return;
+  const square = squareAt(event);
+  const chess = square && chapters.length && !playing && mode !== "watch" && !slide ? position() : null;
+  const piece = chess && chess.get(square);
+  const turn = chess && chess.turn();
+  if (!piece || piece.color !== turn || turn !== trainee()) {
+    onBoardTap(event);
+    return;
+  }
+  drag = {
+    pointer: event.pointerId,
+    from: square,
+    piece,
+    startX: event.clientX,
+    startY: event.clientY,
+    x: 0,
+    y: 0,
+    hover: square,
+    active: false,
+  };
+  board.setPointerCapture(event.pointerId);
+  event.preventDefault();
+}
+
+function onPointerMove(event) {
+  if (!drag || event.pointerId !== drag.pointer) return;
+  const dx = event.clientX - drag.startX;
+  const dy = event.clientY - drag.startY;
+  if (!drag.active && dx * dx + dy * dy < 64) return;
+  drag.active = true;
+  const point = boardPoint(event);
+  drag.x = point.x;
+  drag.y = point.y;
+  drag.hover = squareAt(event) || drag.hover;
+  selected = drag.from;
+  drawBoard();
+}
+
+function onPointerUp(event) {
+  if (!drag || event.pointerId !== drag.pointer) return;
+  const moved = drag.active;
+  const from = drag.from;
+  const hover = squareAt(event);
+  drag = null;
+  if (!moved) {
+    onBoardTap(event);
+    return;
+  }
+  if (hover && hover !== from) tryMove(from, hover);
+  else {
+    selected = "";
+    drawBoard();
+  }
 }
 
 function onBoardTap(event) {
@@ -680,8 +757,6 @@ function stopPlay() {
   playing = false;
   playAll = false;
   window.clearTimeout(playTimer);
-  $("play").textContent = "Play";
-  $("play-all").textContent = "Play all";
 }
 
 function stepPlay() {
@@ -741,7 +816,6 @@ function startPlay(all) {
   }
   playing = true;
   playAll = all;
-  (all ? $("play-all") : $("play")).textContent = "Pause";
   stepPlay();
 }
 
@@ -921,35 +995,33 @@ $("delete-study").addEventListener("click", async () => {
   studies = studies.filter((study) => study.id !== current.id);
   showHome();
 });
-$("mode-watch").addEventListener("click", () => setMode("watch"));
-$("mode-preview").addEventListener("click", () => setMode("preview"));
-$("mode-train").addEventListener("click", () => setMode("train"));
+$("mode-watch").addEventListener("click", () => { closeSheet(); setMode("watch"); });
+$("mode-preview").addEventListener("click", () => { closeSheet(); setMode("preview"); });
+$("mode-train").addEventListener("click", () => { closeSheet(); setMode("train"); });
+$("menu").addEventListener("click", () => { $("sheet").hidden = !$("sheet").hidden; });
+$("sheet-close").addEventListener("click", closeSheet);
+$("sheet").addEventListener("click", (event) => { if (event.target === $("sheet")) closeSheet(); });
 $("play").addEventListener("click", () => startPlay(false));
 $("play-all").addEventListener("click", () => startPlay(true));
-$("backward").addEventListener("click", () => {
+function goTo(target) {
+  if (mode !== "watch" || gate || !chapters[index]) return;
   stopPlay();
-  if (ply <= 0) {
+  const end = chapters[index].moves.length;
+  const next = Math.max(0, Math.min(target, end));
+  if (next === ply) {
     render();
     return;
   }
   const startPly = ply;
-  ply -= 1;
-  const previous = chapters[index].moves[ply - 1];
+  ply = next;
+  const previous = next ? chapters[index].moves[next - 1] : null;
   lastMove = previous ? { from: previous.from, to: previous.to } : null;
-  render({ animateFrom: startPly });
-});
-$("forward").addEventListener("click", () => {
-  stopPlay();
-  if (ply >= chapters[index].moves.length) {
-    render();
-    return;
-  }
-  const startPly = ply;
-  const move = chapters[index].moves[ply];
-  lastMove = { from: move.from, to: move.to };
-  ply += 1;
-  render({ animateFrom: startPly });
-});
+  render(Math.abs(next - startPly) <= 2 ? { animateFrom: startPly } : undefined);
+}
+$("to-start").addEventListener("click", () => goTo(0));
+$("backward").addEventListener("click", () => goTo(ply - 1));
+$("forward").addEventListener("click", () => goTo(ply + 1));
+$("to-end").addEventListener("click", () => goTo(chapters[index] ? chapters[index].moves.length : 0));
 $("flip").addEventListener("click", () => setSide(trainee() === "b" ? "white" : "black"));
 $("side-white").addEventListener("click", () => setSide("white"));
 $("side-black").addEventListener("click", () => setSide("black"));
@@ -966,7 +1038,11 @@ $("scope-count").addEventListener("change", () => {
   current.progress.training.count = Math.max(1, Number($("scope-count").value) || 10);
   saveCurrent();
 });
-board.addEventListener("pointerdown", onBoardTap);
+board.addEventListener("pointerdown", onPointerDown);
+board.addEventListener("pointermove", onPointerMove);
+board.addEventListener("pointerup", onPointerUp);
+board.addEventListener("pointercancel", onPointerUp);
+board.addEventListener("contextmenu", (event) => event.preventDefault());
 window.addEventListener("resize", fitBoard);
 
 loadPieces().then(async () => {

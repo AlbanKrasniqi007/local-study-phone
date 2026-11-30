@@ -27,46 +27,75 @@
   <main id="study" hidden>
     <p id="reps"></p>
     <canvas id="board" width="360" height="360"></canvas>
+    <div class="board-bar">
+      <button id="to-start" type="button" aria-label="Start">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 5h2.2v14H5zm13.2 1.2L9.2 12l9 5.8z"/></svg>
+      </button>
+      <button id="backward" type="button" aria-label="Back one move">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+      </button>
+      <button id="play" type="button" aria-label="Play">
+        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l12-7z"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      </button>
+      <button id="play-all" type="button" aria-label="Play all">
+        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5v14l8.5-7zm9 0v14l8.5-7z"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 5h3.5v14H5zm5.2 0H14v14H10.2zm5.3 0H19v14h-3.5z"/></svg>
+      </button>
+      <button id="forward" type="button" aria-label="Forward one move">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
+      </button>
+      <button id="to-end" type="button" aria-label="End">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5.8 6.2 14.8 12l-9 5.8zM17 5h2.2v14H17z"/></svg>
+      </button>
+      <button id="flip" type="button" aria-label="Flip">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 7H3v5m14 5h4v-5M7 7l2.5-2.5M17 17l-2.5 2.5"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M7 8.5A6.5 6.5 0 0 1 17 8m0 7.5A6.5 6.5 0 0 1 7 16"/></svg>
+      </button>
+      <button id="menu" type="button" aria-label="More">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18" cy="12" r="1.7" fill="currentColor"/></svg>
+      </button>
+    </div>
     <p id="status"></p>
     <div id="verdict" hidden></div>
-    <div class="controls">
-      <button id="backward" type="button">◀</button>
-      <button id="forward" type="button">▶</button>
-      <button id="play" type="button">Play</button>
-      <button id="play-all" type="button">Play all</button>
-      <button id="flip" type="button">Flip</button>
-    </div>
-    <div class="controls">
-      <button id="side-white" type="button">White</button>
-      <button id="side-black" type="button">Black</button>
-      <button id="side-auto" type="button">Each chapter</button>
-    </div>
-    <div class="controls">
-      <button id="mode-watch" type="button">Watch</button>
-      <button id="mode-preview" type="button">Preview</button>
-      <button id="mode-train" type="button">Train</button>
-      <button id="speed" type="button">Fast</button>
-    </div>
-    <div class="row">
-      <label class="select">Training
-        <select id="scope">
-          <option value="learned">Learned lines</option>
-          <option value="count">First lines</option>
-          <option value="full">Every line</option>
-        </select>
-      </label>
-      <label class="select">How many
-        <input id="scope-count" type="number" min="1" max="10000" value="10">
-      </label>
-    </div>
-    <div class="row">
-      <label class="file">Import progress
-        <input id="import-progress" type="file" accept=".json,application/json">
-      </label>
-      <button id="export-progress" type="button">Save progress</button>
-      <button id="delete-study" type="button">Delete</button>
-    </div>
     <ul id="chapters"></ul>
+    <div id="sheet" class="sheet" hidden>
+      <div class="sheet-card">
+        <div class="sheet-head">
+          <h2>More</h2>
+          <button id="sheet-close" type="button" aria-label="Close">✕</button>
+        </div>
+        <div class="controls">
+          <button id="mode-watch" type="button">Watch</button>
+          <button id="mode-preview" type="button">Preview</button>
+          <button id="mode-train" type="button">Train</button>
+          <button id="speed" type="button">Fast</button>
+        </div>
+        <div class="controls">
+          <button id="side-white" type="button">White</button>
+          <button id="side-black" type="button">Black</button>
+          <button id="side-auto" type="button">Each chapter</button>
+        </div>
+        <div class="row">
+          <label class="select">Training
+            <select id="scope">
+              <option value="learned">Learned lines</option>
+              <option value="count">First lines</option>
+              <option value="full">Every line</option>
+            </select>
+          </label>
+          <label class="select">How many
+            <input id="scope-count" type="number" min="1" max="10000" value="10">
+          </label>
+        </div>
+        <div class="row">
+          <label class="file">Import progress
+            <input id="import-progress" type="file" accept=".json,application/json">
+          </label>
+          <button id="export-progress" type="button">Save progress</button>
+          <button id="delete-study" type="button">Delete</button>
+        </div>
+      </div>
+    </div>
   </main>
   <script type="module" src="app.js"></script>
 </body>
