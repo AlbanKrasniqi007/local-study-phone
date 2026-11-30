@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#161412">
+  <title>Local Study</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <button id="back" type="button" hidden>Studies</button>
+    <h1 id="title">Local Study</h1>
+  </header>
+  <main id="home">
+    <p class="lead">Preview, training, and playback stay on this phone. Nothing is sent to a server.</p>
+    <div class="row">
+      <label class="file">
+        Import study
+        <input id="import-study" type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain">
+      </label>
+    </div>
+    <p class="hint">On the computer, copy a study from <span class="path">AppData\Local\LichessLocalStudy\studies</span>. Import the <span class="path">.pgn</span>, then the <span class="path">.progress.json</span> with the same name.</p>
+    <ul id="study-list"></ul>
+  </main>
+  <main id="study" hidden>
+    <p id="reps"></p>
+    <canvas id="board" width="360" height="360"></canvas>
+    <p id="status"></p>
+    <div id="verdict" hidden></div>
+    <div class="controls">
+      <button id="backward" type="button">◀</button>
+      <button id="forward" type="button">▶</button>
+      <button id="play" type="button">Play</button>
+      <button id="play-all" type="button">Play all</button>
+      <button id="flip" type="button">Flip</button>
+    </div>
+    <div class="controls">
+      <button id="mode-watch" type="button">Watch</button>
+      <button id="mode-preview" type="button">Preview</button>
+      <button id="mode-train" type="button">Train</button>
+      <button id="speed" type="button">Fast</button>
+    </div>
+    <div class="row">
+      <label class="select">Training
+        <select id="scope">
+          <option value="learned">Learned lines</option>
+          <option value="count">First lines</option>
+          <option value="full">Every line</option>
+        </select>
+      </label>
+      <label class="select">How many
+        <input id="scope-count" type="number" min="1" max="10000" value="10">
+      </label>
+    </div>
+    <div class="row">
+      <label class="file">Import progress
+        <input id="import-progress" type="file" accept=".json,application/json">
+      </label>
+      <button id="export-progress" type="button">Save progress</button>
+      <button id="delete-study" type="button">Delete</button>
+    </div>
+    <ul id="chapters"></ul>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "appId": "com.localstudy.phone",
+  "appName": "Local Study",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}

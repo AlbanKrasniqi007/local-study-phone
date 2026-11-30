@@ -1,0 +1,686 @@
+import { Chess } from "./vendor/chess.js";
+import {
+  chapterOpen,
+  emptyProgress,
+  gateBlockFor,
+  lineIdFor,
+  normalizeProgress,
+  recordLine,
+  signatureOf,
+  todayISO,
+  trainingPool,
+  unlockText,
+} from "./progress.js";
+
+const $ = (id) => document.getElementById(id);
+const PIECES = {};
+const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+let studies = [];
+let current = null;
+let chapters = [];
+let mode = "watch";
+let index = 0;
+let ply = 0;
+let orientation = "w";
+let speed = "fast";
+let playing = false;
+let playAll = false;
+let playTimer = 0;
+let selected = "";
+let message = "";
+let failed = false;
+let queue = [];
+let queueAt = 0;
+let gate = null;
+let lastMove = null;
+
+const board = $("board");
+const ctx = board.getContext("2d");
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("local-study", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("studies", { keyPath: "id" });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function readStudies() {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction("studies").objectStore("studies").getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function writeStudy(study) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction("studies", "readwrite").objectStore("studies").put(study);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function removeStudy(id) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction("studies", "readwrite").objectStore("studies").delete(id);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function splitPgn(text) {
+  const games = [];
+  let buffer = [];
+  let sawMoves = false;
+  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (line.startsWith("[") && sawMoves) {
+      games.push(buffer.join("\n"));
+      buffer = [];
+      sawMoves = false;
+    }
+    buffer.push(line);
+    if (line.trim() && !line.startsWith("[")) sawMoves = true;
+  }
+  if (buffer.some((line) => line.trim())) games.push(buffer.join("\n"));
+  return games.filter((game) => game.includes("["));
+}
+
+function parseStudy(text, fallbackName) {
+  const chapters = [];
+  for (const pgn of splitPgn(text)) {
+    const chess = new Chess();
+    const loaded = chess.load_pgn(pgn, { sloppy: true });
+    if (!loaded) continue;
+    const headers = chess.header();
+    const moves = chess.history({ verbose: true }).map((move) => ({
+      from: move.from,
+      to: move.to,
+      promotion: move.promotion || "",
+      color: move.color,
+      san: move.san,
+    }));
+    const name = (headers.ChapterName || headers.Event || `Chapter ${chapters.length + 1}`).trim() || `Chapter ${chapters.length + 1}`;
+    const uci = moves.map((move) => move.from + move.to + move.promotion);
+    chapters.push({
+      name,
+      headers,
+      moves,
+      startFen: headers.FEN && headers.SetUp === "1" ? headers.FEN : START_FEN,
+      signature: signatureOf(name, uci),
+      lineId: "",
+    });
+  }
+  return {
+    id: randomId(),
+    name: fallbackName.replace(/\.(pgn|txt)$/i, "") || "Study",
+    pgn: text,
+    progress: emptyProgress(),
+    chapters: chapters.length,
+  };
+}
+
+function bindChapters(study) {
+  const parsed = [];
+  for (const pgn of splitPgn(study.pgn)) {
+    const chess = new Chess();
+    if (!chess.load_pgn(pgn, { sloppy: true })) continue;
+    const headers = chess.header();
+    const moves = chess.history({ verbose: true }).map((move) => ({
+      from: move.from,
+      to: move.to,
+      promotion: move.promotion || "",
+      color: move.color,
+      san: move.san,
+    }));
+    const name = (headers.ChapterName || headers.Event || `Chapter ${parsed.length + 1}`).trim() || `Chapter ${parsed.length + 1}`;
+    const uci = moves.map((move) => move.from + move.to + move.promotion);
+    const signature = signatureOf(name, uci);
+    const chapter = { name, headers, moves, startFen: headers.FEN && headers.SetUp === "1" ? headers.FEN : START_FEN, signature, lineId: "" };
+    chapter.lineId = lineIdFor(study.progress, headers.ProgressId, signature);
+    parsed.push(chapter);
+  }
+  return parsed;
+}
+
+function position() {
+  const chapter = chapters[index];
+  const chess = new Chess(chapter.startFen);
+  for (let step = 0; step < ply; step += 1) chess.move(chapter.moves[step]);
+  return chess;
+}
+
+function trainee() {
+  const saved = String(chapters[index].headers.BoardColor || "").toLowerCase();
+  if (saved === "white") return "w";
+  if (saved === "black") return "b";
+  return chapters[index].moves[0]?.color || "w";
+}
+
+function showHome() {
+  stopPlay();
+  current = null;
+  $("home").hidden = false;
+  $("study").hidden = true;
+  $("back").hidden = true;
+  $("title").textContent = "Local Study";
+  const list = $("study-list");
+  list.innerHTML = "";
+  if (!studies.length) {
+    list.innerHTML = "<li><p class='hint'>No studies on this phone yet.</p></li>";
+    return;
+  }
+  for (const study of studies) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${study.name} · ${study.chapters || "?"} chapters`;
+    button.addEventListener("click", () => openStudy(study.id));
+    item.append(button);
+    list.append(item);
+  }
+}
+
+function openStudy(id) {
+  current = studies.find((study) => study.id === id);
+  if (!current) return;
+  current.progress = normalizeProgress(current.progress);
+  chapters = bindChapters(current);
+  index = 0;
+  ply = 0;
+  failed = false;
+  queue = [];
+  gate = null;
+  mode = "watch";
+  orientation = "w";
+  message = chapters.length ? "Watch plays the moves. Preview is how a chapter unlocks." : "This file has no chapters.";
+  $("home").hidden = true;
+  $("study").hidden = false;
+  $("back").hidden = false;
+  $("title").textContent = current.name;
+  $("scope").value = current.progress.training.scope;
+  $("scope-count").value = String(current.progress.training.count);
+  render();
+}
+
+function render() {
+  if (!current) return;
+  drawBoard();
+  $("status").textContent = message;
+  const learning = mode === "preview" || mode === "train" || gate;
+  $("reps").textContent = learning && chapters[index] ? unlockText(current.progress, chapters, index) : "";
+  $("play").hidden = learning;
+  $("play-all").hidden = learning;
+  $("backward").hidden = learning;
+  $("forward").hidden = learning;
+  $("mode-watch").classList.toggle("mode-on", mode === "watch" && !gate);
+  $("mode-preview").classList.toggle("mode-on", mode === "preview");
+  $("mode-train").classList.toggle("mode-on", mode === "train" || Boolean(gate));
+  $("speed").textContent = speed === "fast" ? "Fast" : "Slow";
+  const verdict = $("verdict");
+  verdict.hidden = !failed;
+  verdict.innerHTML = "";
+  if (failed) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Try again";
+    button.addEventListener("click", () => restartChapter());
+    verdict.append(button);
+  }
+  const list = $("chapters");
+  list.innerHTML = "";
+  chapters.forEach((chapter, chapterIndex) => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    const open = mode === "watch" || chapterOpen(current.progress, chapters, chapterIndex);
+    const reps = current.progress.lines[chapter.lineId]?.perfect || 0;
+    let label = `${chapterIndex + 1}. ${chapter.name}`;
+    if (!open && mode !== "watch") label = `Locked  ${label}`;
+    else if (reps > 0 && reps < 10) label = `${label}    ${reps}/10`;
+    button.textContent = label;
+    button.classList.toggle("current", chapterIndex === index);
+    button.classList.toggle("locked", !open && mode !== "watch");
+    button.addEventListener("click", () => chooseChapter(chapterIndex));
+    item.append(button);
+    list.append(item);
+  });
+}
+
+function drawBoard() {
+  const chess = chapters.length ? position() : new Chess();
+  const size = board.width;
+  const square = size / 8;
+  ctx.clearRect(0, 0, size, size);
+  for (let rank = 0; rank < 8; rank += 1) {
+    for (let file = 0; file < 8; file += 1) {
+      const light = (file + rank) % 2 === 0;
+      const x = file * square;
+      const y = rank * square;
+      const name = squareName(file, rank);
+      ctx.fillStyle = light ? "#f0d9b5" : "#b58863";
+      if (lastMove && (name === lastMove.from || name === lastMove.to)) ctx.fillStyle = light ? "#cdd16a" : "#aaa23a";
+      if (name === selected) ctx.fillStyle = "#f6f669";
+      ctx.fillRect(x, y, square, square);
+      const piece = chess.get(name);
+      if (!piece) continue;
+      const image = PIECES[`${piece.color}${piece.type.toUpperCase()}`];
+      if (image) ctx.drawImage(image, x + square * 0.08, y + square * 0.08, square * 0.84, square * 0.84);
+    }
+  }
+}
+
+function squareName(file, rank) {
+  const realFile = orientation === "w" ? file : 7 - file;
+  const realRank = orientation === "w" ? 7 - rank : rank;
+  return "abcdefgh"[realFile] + String(realRank + 1);
+}
+
+function squareAt(event) {
+  const rect = board.getBoundingClientRect();
+  const file = Math.floor(((event.clientX - rect.left) / rect.width) * 8);
+  const rank = Math.floor(((event.clientY - rect.top) / rect.height) * 8);
+  if (file < 0 || rank < 0 || file > 7 || rank > 7) return "";
+  return squareName(file, rank);
+}
+
+function onBoardTap(event) {
+  if (!chapters.length || playing || mode === "watch") return;
+  const square = squareAt(event);
+  if (!square) return;
+  const chess = position();
+  if (selected && square !== selected) {
+    tryMove(selected, square);
+    return;
+  }
+  const piece = chess.get(square);
+  const turn = chess.turn();
+  if (piece && piece.color === turn && turn === trainee()) {
+    selected = square;
+    render();
+  }
+}
+
+function tryMove(from, to) {
+  const chapter = chapters[index];
+  const expected = chapter.moves[ply];
+  const chess = position();
+  if (!expected || chess.turn() !== trainee()) {
+    selected = "";
+    return;
+  }
+  const choices = chess.moves({ square: from, verbose: true }).filter((move) => move.to === to);
+  if (!choices.length) {
+    selected = "";
+    render();
+    return;
+  }
+  const finish = (promotion) => {
+    const match = choices.find((move) => (move.promotion || "") === promotion);
+    const uci = from + to + (promotion || "");
+    const expectedUci = expected.from + expected.to + expected.promotion;
+    selected = "";
+    if (!match || uci !== expectedUci) {
+      failed = true;
+      message = "Not the move in this line. Try again starts this chapter from the beginning.";
+      render();
+      return;
+    }
+    ply += 1;
+    lastMove = { from, to };
+    failed = false;
+    playOpponent();
+    if (ply >= chapter.moves.length) finishLine();
+    else message = "Your move.";
+    render();
+  };
+  if (choices.some((move) => move.promotion)) {
+    const wanted = expected.promotion || "q";
+    finish(wanted);
+    return;
+  }
+  finish("");
+}
+
+function playOpponent() {
+  const chapter = chapters[index];
+  while (ply < chapter.moves.length && chapter.moves[ply].color !== trainee()) {
+    const move = chapter.moves[ply];
+    lastMove = { from: move.from, to: move.to };
+    ply += 1;
+  }
+}
+
+function restartChapter() {
+  stopPlay();
+  ply = 0;
+  failed = false;
+  selected = "";
+  lastMove = null;
+  orientation = trainee() === "b" ? "b" : "w";
+  message = trainee() === "b" ? "Your move as Black." : "Your move as White.";
+  playOpponent();
+  if (ply >= chapters[index].moves.length) message = "This chapter has no moves for you.";
+  render();
+}
+
+function finishLine() {
+  const chapter = chapters[index];
+  const today = todayISO();
+  if (gate !== null) {
+    queueAt += 1;
+    if (queueAt >= queue.length) {
+      if (!current.progress.gates.includes(gate)) current.progress.gates.push(gate);
+      const opened = (gate + 1) * 10 + 1;
+      message = `Perfect test. Chapter ${opened} is open.`;
+      gate = null;
+      queue = [];
+      saveCurrent();
+      return;
+    }
+    index = queue[queueAt];
+    message = `Correct. ${queueAt} of ${queue.length}.`;
+    restartChapter();
+    return;
+  }
+  message = recordLine(current.progress, chapter, "clean", today, mode === "preview");
+  saveCurrent();
+  if (mode === "train" && queue.length) {
+    queueAt += 1;
+    if (queueAt < queue.length) {
+      index = chapters.indexOf(queue[queueAt]);
+      message = `${message} Next line.`;
+      restartChapter();
+    }
+  }
+}
+
+function chooseChapter(chapterIndex) {
+  stopPlay();
+  if (mode !== "watch" && !chapterOpen(current.progress, chapters, chapterIndex)) {
+    const block = gateBlockFor(current.progress, chapters, chapterIndex);
+    if (block !== null) {
+      startGate(block);
+      return;
+    }
+    message = "This chapter is locked. Perfect runs of the chapter before it open the next one.";
+    render();
+    return;
+  }
+  index = chapterIndex;
+  failed = false;
+  if (mode === "watch") {
+    ply = 0;
+    lastMove = null;
+    orientation = trainee() === "b" ? "b" : orientation;
+    message = chapters[index].name;
+    render();
+    return;
+  }
+  restartChapter();
+}
+
+function startGate(block) {
+  gate = block;
+  queue = chapters.slice(block * 10, block * 10 + 10);
+  queueAt = 0;
+  mode = "train";
+  index = block * 10;
+  message = `Test chapters ${block * 10 + 1}–${block * 10 + 10}. A perfect score opens the next chapter.`;
+  restartChapter();
+}
+
+function startTraining() {
+  const pool = trainingPool(current.progress, chapters, todayISO());
+  if (!pool.length) {
+    message = "Nothing to train with these settings. Choose Every line, or preview a chapter until it is learned.";
+    render();
+    return;
+  }
+  queue = pool.slice();
+  for (let slot = queue.length - 1; slot > 0; slot -= 1) {
+    const swap = Math.floor(Math.random() * (slot + 1));
+    [queue[slot], queue[swap]] = [queue[swap], queue[slot]];
+  }
+  queueAt = 0;
+  gate = null;
+  mode = "train";
+  index = chapters.indexOf(queue[0]);
+  message = `Training. ${queue.length} ${queue.length === 1 ? "line" : "lines"}.`;
+  restartChapter();
+}
+
+function setMode(next) {
+  stopPlay();
+  gate = null;
+  queue = [];
+  mode = next;
+  failed = false;
+  if (next === "train") {
+    startTraining();
+    return;
+  }
+  if (next === "preview") {
+    if (!chapterOpen(current.progress, chapters, index)) index = 0;
+    restartChapter();
+    return;
+  }
+  message = "Playing the line.";
+  render();
+}
+
+function stopPlay() {
+  playing = false;
+  playAll = false;
+  window.clearTimeout(playTimer);
+  $("play").textContent = "Play";
+  $("play-all").textContent = "Play all";
+}
+
+function stepPlay() {
+  if (!playing || !chapters.length) return;
+  if (ply < chapters[index].moves.length) {
+    const move = chapters[index].moves[ply];
+    lastMove = { from: move.from, to: move.to };
+    ply += 1;
+    message = playAll ? "Playing every chapter." : "Playing the line.";
+    render();
+    playTimer = window.setTimeout(stepPlay, speed === "slow" ? 5000 : 720);
+    return;
+  }
+  if (playAll) {
+    let next = index + 1;
+    while (next < chapters.length && !chapters[next].moves.length) next += 1;
+    if (next < chapters.length) {
+      index = next;
+      ply = 0;
+      lastMove = null;
+      message = chapters[index].name;
+      render();
+      playTimer = window.setTimeout(stepPlay, speed === "slow" ? 5000 : 720);
+      return;
+    }
+  }
+  const finishedAll = playAll;
+  stopPlay();
+  message = finishedAll ? "End of the study." : "End of the line.";
+  render();
+}
+
+function startPlay(all) {
+  if (playing && playAll === all) {
+    stopPlay();
+    message = "Paused.";
+    render();
+    return;
+  }
+  stopPlay();
+  if (!chapters.some((chapter) => chapter.moves.length)) {
+    message = "These chapters have no moves to play.";
+    render();
+    return;
+  }
+  if (ply >= chapters[index].moves.length) {
+    if (all && index + 1 < chapters.length) {
+      index += 1;
+      ply = 0;
+    } else if (!all) {
+      ply = 0;
+    } else {
+      index = 0;
+      ply = 0;
+    }
+  }
+  playing = true;
+  playAll = all;
+  (all ? $("play-all") : $("play")).textContent = "Pause";
+  stepPlay();
+}
+
+async function saveCurrent() {
+  if (!current) return;
+  current.chapters = chapters.length;
+  await writeStudy(current);
+}
+
+async function importStudy(file) {
+  const text = await file.text();
+  const study = parseStudy(text, file.name);
+  const parsed = bindChapters(study);
+  study.chapters = parsed.length;
+  if (!parsed.length) {
+    alert("That file has no chess chapters.");
+    return;
+  }
+  studies.push(study);
+  await writeStudy(study);
+  showHome();
+}
+
+async function importProgress(file) {
+  let raw;
+  try {
+    raw = JSON.parse(await file.text());
+  } catch {
+    alert("That progress file could not be read.");
+    return;
+  }
+  current.progress = normalizeProgress(raw);
+  chapters = bindChapters(current);
+  await saveCurrent();
+  message = "Progress copied onto this phone.";
+  render();
+}
+
+async function exportProgress() {
+  const json = JSON.stringify(current.progress, null, 2);
+  const filename = `${current.name}.progress.json`;
+  const file = new File([json], filename, { type: "application/json" });
+  if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+    await navigator.share({ files: [file], title: filename });
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  link.download = filename;
+  link.click();
+}
+
+function randomId() {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function loadPieces() {
+  const files = ["wK", "wQ", "wR", "wB", "wN", "wP", "bK", "bQ", "bR", "bB", "bN", "bP"];
+  return Promise.all(files.map((name) => new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => {
+      PIECES[name] = image;
+      resolve();
+    };
+    image.onerror = () => resolve();
+    image.src = `pieces/${name}.png`;
+  })));
+}
+
+function fitBoard() {
+  const width = Math.max(280, Math.min(board.parentElement.clientWidth, 560));
+  const size = Math.floor(width / 8) * 8;
+  board.width = size;
+  board.height = size;
+  if (current) drawBoard();
+}
+
+$("back").addEventListener("click", showHome);
+$("import-study").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (file) importStudy(file);
+});
+$("import-progress").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (file) importProgress(file);
+});
+$("export-progress").addEventListener("click", exportProgress);
+$("delete-study").addEventListener("click", async () => {
+  if (!current || !confirm(`Delete ${current.name} from this phone?`)) return;
+  await removeStudy(current.id);
+  studies = studies.filter((study) => study.id !== current.id);
+  showHome();
+});
+$("mode-watch").addEventListener("click", () => setMode("watch"));
+$("mode-preview").addEventListener("click", () => setMode("preview"));
+$("mode-train").addEventListener("click", () => setMode("train"));
+$("play").addEventListener("click", () => startPlay(false));
+$("play-all").addEventListener("click", () => startPlay(true));
+$("backward").addEventListener("click", () => {
+  stopPlay();
+  if (ply > 0) {
+    ply -= 1;
+    const move = chapters[index].moves[ply];
+    lastMove = ply ? { from: chapters[index].moves[ply - 1].from, to: chapters[index].moves[ply - 1].to } : null;
+    if (move) lastMove = ply ? lastMove : null;
+  }
+  render();
+});
+$("forward").addEventListener("click", () => {
+  stopPlay();
+  if (ply < chapters[index].moves.length) {
+    const move = chapters[index].moves[ply];
+    lastMove = { from: move.from, to: move.to };
+    ply += 1;
+  }
+  render();
+});
+$("flip").addEventListener("click", () => {
+  orientation = orientation === "w" ? "b" : "w";
+  render();
+});
+$("speed").addEventListener("click", () => {
+  speed = speed === "fast" ? "slow" : "fast";
+  render();
+});
+$("scope").addEventListener("change", () => {
+  current.progress.training.scope = $("scope").value;
+  saveCurrent();
+});
+$("scope-count").addEventListener("change", () => {
+  current.progress.training.count = Math.max(1, Number($("scope-count").value) || 10);
+  saveCurrent();
+});
+board.addEventListener("pointerdown", onBoardTap);
+window.addEventListener("resize", fitBoard);
+
+loadPieces().then(async () => {
+  studies = await readStudies();
+  fitBoard();
+  showHome();
+});
