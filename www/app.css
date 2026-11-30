@@ -1,0 +1,114 @@
+:root {
+  color-scheme: dark;
+  --bg: #161412;
+  --ink: #f3efe6;
+  --muted: #b7aa9a;
+  --panel: #241f1b;
+  --line: #3a332c;
+  --green: #629924;
+  --red: #e0352b;
+  --light: #f0d9b5;
+  --dark: #b58863;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.4 "Segoe UI", sans-serif;
+}
+
+body {
+  min-height: 100vh;
+  padding: env(safe-area-inset-top) 12px env(safe-area-inset-bottom);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button, .file, select, input {
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+
+button { cursor: pointer; }
+
+.lead, .hint, #reps, #status {
+  color: var(--muted);
+  margin: 8px 0;
+}
+
+.path { color: var(--ink); }
+
+.row, .controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.file input { display: none; }
+
+.select { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; }
+.select input, .select select { min-width: 120px; }
+
+#board {
+  width: min(100%, 560px);
+  height: auto;
+  display: block;
+  margin: 0 auto;
+  border-radius: 4px;
+  touch-action: manipulation;
+}
+
+#verdict {
+  margin: 8px 0;
+}
+
+#verdict button {
+  background: var(--red);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+#study-list, #chapters {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+
+#study-list li, #chapters li {
+  border-top: 1px solid var(--line);
+}
+
+#study-list button, #chapters button {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+#chapters button.current { background: #2c2824; }
+#chapters button.locked { color: var(--muted); }
+
+.mode-on { outline: 2px solid var(--green); }
