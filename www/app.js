@@ -13,7 +13,6 @@ import {
 } from "./progress.js";
 
 const $ = (id) => document.getElementById(id);
-const PIECES = {};
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const BUNDLED = [
   {
@@ -30,7 +29,6 @@ let chapters = [];
 let mode = "watch";
 let index = 0;
 let ply = 0;
-let orientation = "w";
 let speed = "fast";
 let playing = false;
 let playAll = false;
@@ -45,6 +43,12 @@ let lastMove = null;
 
 const board = $("board");
 const ctx = board.getContext("2d");
+const PIECE_FILES = ["wK", "wQ", "wR", "wB", "wN", "wP", "bK", "bQ", "bR", "bB", "bN", "bP"];
+const PIECE_SVG = {};
+const PIECE_BITMAPS = {};
+let piecePx = 45;
+let squareCss = 45;
+let boardDpr = 1;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -163,11 +167,44 @@ function position() {
   return chess;
 }
 
+function diagramStudy() {
+  if (chapters.length < 2) return false;
+  const custom = chapters.filter((chapter) => chapter.headers.SetUp === "1" && chapter.headers.FEN).length;
+  return custom >= Math.max(2, Math.floor(chapters.length / 2));
+}
+
+function activeSide() {
+  if (current && (current.side === "white" || current.side === "black" || current.side === "auto")) return current.side;
+  return diagramStudy() ? "auto" : "white";
+}
+
 function trainee() {
-  const saved = String(chapters[index].headers.BoardColor || "").toLowerCase();
+  const side = activeSide();
+  if (side === "white") return "w";
+  if (side === "black") return "b";
+  const chapter = chapters[index];
+  if (!chapter) return "w";
+  const saved = String(chapter.headers.BoardColor || "").toLowerCase();
   if (saved === "white") return "w";
   if (saved === "black") return "b";
-  return chapters[index].moves[0]?.color || "w";
+  const turn = String(chapter.startFen || "").split(" ")[1];
+  if (turn === "w" || turn === "b") return turn;
+  return chapter.moves[0]?.color || "w";
+}
+
+function setSide(side) {
+  if (!current) return;
+  const before = trainee();
+  current.side = side;
+  saveCurrent();
+  if ((mode === "preview" || mode === "train") && trainee() !== before) {
+    restartChapter();
+    return;
+  }
+  if (side === "white") message = "Every chapter is played from White.";
+  else if (side === "black") message = "Every chapter is played from Black.";
+  else message = "Each chapter keeps its own color.";
+  render();
 }
 
 function showHome() {
@@ -205,7 +242,6 @@ function openStudy(id) {
   queue = [];
   gate = null;
   mode = "watch";
-  orientation = "w";
   message = chapters.length ? "Watch plays the moves. Preview is how a chapter unlocks." : "This file has no chapters.";
   $("home").hidden = true;
   $("study").hidden = false;
@@ -213,6 +249,7 @@ function openStudy(id) {
   $("title").textContent = current.name;
   $("scope").value = current.progress.training.scope;
   $("scope-count").value = String(current.progress.training.count);
+  fitBoard();
   render();
 }
 
@@ -230,6 +267,9 @@ function render() {
   $("mode-preview").classList.toggle("mode-on", mode === "preview");
   $("mode-train").classList.toggle("mode-on", mode === "train" || Boolean(gate));
   $("speed").textContent = speed === "fast" ? "Fast" : "Slow";
+  $("side-white").classList.toggle("mode-on", activeSide() === "white");
+  $("side-black").classList.toggle("mode-on", activeSide() === "black");
+  $("side-auto").classList.toggle("mode-on", activeSide() === "auto");
   const verdict = $("verdict");
   verdict.hidden = !failed;
   verdict.innerHTML = "";
@@ -262,9 +302,11 @@ function render() {
 
 function drawBoard() {
   const chess = chapters.length ? position() : new Chess();
-  const size = board.width;
-  const square = size / 8;
-  ctx.clearRect(0, 0, size, size);
+  const square = squareCss;
+  ctx.setTransform(boardDpr, 0, 0, boardDpr, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, square * 8, square * 8);
+  const color = trainee();
   for (let rank = 0; rank < 8; rank += 1) {
     for (let file = 0; file < 8; file += 1) {
       const light = (file + rank) % 2 === 0;
@@ -272,20 +314,38 @@ function drawBoard() {
       const y = rank * square;
       const name = squareName(file, rank);
       ctx.fillStyle = light ? "#f0d9b5" : "#b58863";
-      if (lastMove && (name === lastMove.from || name === lastMove.to)) ctx.fillStyle = light ? "#cdd16a" : "#aaa23a";
-      if (name === selected) ctx.fillStyle = "#f6f669";
+      if (lastMove && (name === lastMove.from || name === lastMove.to)) ctx.fillStyle = light ? "#f6f669" : "#d6c93a";
+      if (name === selected) ctx.fillStyle = "#f4e04d";
       ctx.fillRect(x, y, square, square);
       const piece = chess.get(name);
-      if (!piece) continue;
-      const image = PIECES[`${piece.color}${piece.type.toUpperCase()}`];
-      if (image) ctx.drawImage(image, x + square * 0.08, y + square * 0.08, square * 0.84, square * 0.84);
+      if (piece) {
+        const image = PIECE_BITMAPS[`${piece.color}${piece.type.toUpperCase()}@${piecePx}`];
+        if (image) ctx.drawImage(image, x, y, square, square);
+      }
+      drawCoordinate(name, x, y, square, light, color);
     }
   }
 }
 
+function drawCoordinate(name, x, y, square, light, color) {
+  ctx.fillStyle = light ? "#7a5a3a" : "#f6e7cf";
+  ctx.font = `600 ${Math.max(11, square * 0.2)}px "Segoe UI", sans-serif`;
+  if (name[1] === (color === "w" ? "1" : "8")) {
+    ctx.textAlign = "right";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(name[0], x + square - square * 0.06, y + square - square * 0.06);
+  }
+  if (name[0] === (color === "w" ? "a" : "h")) {
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(name[1], x + square * 0.06, y + square * 0.04);
+  }
+}
+
 function squareName(file, rank) {
-  const realFile = orientation === "w" ? file : 7 - file;
-  const realRank = orientation === "w" ? 7 - rank : rank;
+  const color = trainee();
+  const realFile = color === "w" ? file : 7 - file;
+  const realRank = color === "w" ? 7 - rank : rank;
   return "abcdefgh"[realFile] + String(realRank + 1);
 }
 
@@ -370,7 +430,6 @@ function restartChapter() {
   failed = false;
   selected = "";
   lastMove = null;
-  orientation = trainee() === "b" ? "b" : "w";
   message = trainee() === "b" ? "Your move as Black." : "Your move as White.";
   playOpponent();
   if (ply >= chapters[index].moves.length) message = "This chapter has no moves for you.";
@@ -425,7 +484,6 @@ function chooseChapter(chapterIndex) {
   if (mode === "watch") {
     ply = 0;
     lastMove = null;
-    orientation = trainee() === "b" ? "b" : orientation;
     message = chapters[index].name;
     render();
     return;
@@ -630,23 +688,81 @@ function randomId() {
 }
 
 function loadPieces() {
-  const files = ["wK", "wQ", "wR", "wB", "wN", "wP", "bK", "bQ", "bR", "bB", "bN", "bP"];
-  return Promise.all(files.map((name) => new Promise((resolve) => {
+  return Promise.all(PIECE_FILES.map(async (name) => {
+    const response = await fetch(`pieces/${name}.svg`);
+    if (response.ok) PIECE_SVG[name] = await response.text();
+  }));
+}
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
     const image = new Image();
-    image.onload = () => {
-      PIECES[name] = image;
-      resolve();
-    };
-    image.onerror = () => resolve();
-    image.src = `pieces/${name}.png`;
-  })));
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error(url));
+    image.src = url;
+  });
+}
+
+async function bitmapFor(name, px) {
+  const key = `${name}@${px}`;
+  if (PIECE_BITMAPS[key]) return PIECE_BITMAPS[key];
+  const source = PIECE_SVG[name];
+  if (!source) return null;
+  const sized = source.replace(/<svg\b([^>]*)>/, (_, attrs) => {
+    const cleaned = attrs.replace(/\s(?:width|height)="[^"]*"/g, "");
+    return `<svg${cleaned} width="${px}" height="${px}">`;
+  });
+  const url = URL.createObjectURL(new Blob([sized], { type: "image/svg+xml;charset=utf-8" }));
+  try {
+    const image = await loadImage(url);
+    if (image.decode) await image.decode();
+    const bitmap = await createImageBitmap(image);
+    const canvas = document.createElement("canvas");
+    canvas.width = px;
+    canvas.height = px;
+    const context = canvas.getContext("2d");
+    context.drawImage(bitmap, 0, 0, px, px);
+    bitmap.close();
+    const pixel = context.getImageData(0, 0, px, px).data;
+    let drawn = false;
+    for (let offset = 3; offset < pixel.length; offset += 32) {
+      if (pixel[offset] > 0) {
+        drawn = true;
+        break;
+      }
+    }
+    if (!drawn) return null;
+    PIECE_BITMAPS[key] = canvas;
+    return canvas;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+let pieceJob = 0;
+function preparePieces() {
+  const job = ++pieceJob;
+  const px = piecePx;
+  Promise.all(PIECE_FILES.map((name) => bitmapFor(name, px))).then(() => {
+    if (job === pieceJob && current) drawBoard();
+  }).catch((error) => {
+    console.error(error);
+  });
 }
 
 function fitBoard() {
-  const width = Math.max(280, Math.min(board.parentElement.clientWidth, 560));
-  const size = Math.floor(width / 8) * 8;
-  board.width = size;
-  board.height = size;
+  const parentWidth = board.parentElement ? board.parentElement.clientWidth : 360;
+  const css = Math.max(280, Math.min(parentWidth || 360, 720));
+  boardDpr = Math.min(window.devicePixelRatio || 1, 3);
+  piecePx = Math.max(40, Math.floor((css * boardDpr) / 8));
+  const sizePx = piecePx * 8;
+  board.width = sizePx;
+  board.height = sizePx;
+  const cssSize = sizePx / boardDpr;
+  board.style.width = `${cssSize}px`;
+  board.style.height = `${cssSize}px`;
+  squareCss = cssSize / 8;
+  preparePieces();
   if (current) drawBoard();
 }
 
@@ -692,10 +808,10 @@ $("forward").addEventListener("click", () => {
   }
   render();
 });
-$("flip").addEventListener("click", () => {
-  orientation = orientation === "w" ? "b" : "w";
-  render();
-});
+$("flip").addEventListener("click", () => setSide(trainee() === "b" ? "white" : "black"));
+$("side-white").addEventListener("click", () => setSide("white"));
+$("side-black").addEventListener("click", () => setSide("black"));
+$("side-auto").addEventListener("click", () => setSide("auto"));
 $("speed").addEventListener("click", () => {
   speed = speed === "fast" ? "slow" : "fast";
   render();
