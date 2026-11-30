@@ -140,10 +140,12 @@ export function trainingPool(progress, chapters, today, includeDone = false) {
   const limit = clamp(progress.training.count, 1, 10000);
   const rows = [];
   let seen = 0;
-  for (const chapter of chapters) {
+  for (let index = 0; index < chapters.length; index += 1) {
+    const chapter = chapters[index];
     if (!chapter.moves.length) continue;
     seen += 1;
     if (scope === "count" && seen > limit) break;
+    if (!chapterOpen(progress, chapters, index)) continue;
     const card = progress.lines[chapter.lineId];
     if (scope === "learned" && !(card && card.perfect >= UNLOCK_REPS)) continue;
     if (!includeDone && card && (done.has(chapter.lineId) || (card.due && card.due > today))) continue;

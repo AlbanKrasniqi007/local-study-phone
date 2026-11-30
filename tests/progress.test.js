@@ -48,10 +48,12 @@ test("the training pool can draw every line or only learned lines", () => {
   const progress = emptyProgress();
   const chapters = [chapter(0), chapter(1)];
   progress.training.scope = "full";
-  assert.equal(trainingPool(progress, chapters, "2026-11-30").length, 2);
+  assert.equal(trainingPool(progress, chapters, "2026-11-30").length, 1);
   progress.training.scope = "learned";
   assert.equal(trainingPool(progress, chapters, "2026-11-30").length, 0);
   recordLine(progress, chapters[0], "clean", "2026-11-30", true);
   progress.lines["line-0"].perfect = UNLOCK_REPS;
   assert.equal(trainingPool(progress, chapters, "2026-12-01").length, 1);
+  progress.training.scope = "full";
+  assert.equal(trainingPool(progress, chapters, "2026-12-01").length, 2);
 });

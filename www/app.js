@@ -309,11 +309,11 @@ function paintStudy() {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    const open = mode === "watch" || chapterOpen(current.progress, chapters, chapterIndex);
+    const open = chapterOpen(current.progress, chapters, chapterIndex);
     const reps = current.progress.lines[chapter.lineId]?.perfect || 0;
     const label = `${chapterIndex + 1}. ${chapter.name}`;
     button.replaceChildren();
-    if (!open && mode !== "watch") {
+    if (!open) {
       const icon = document.createElement("span");
       icon.className = "lock";
       icon.textContent = "🔒";
@@ -322,7 +322,7 @@ function paintStudy() {
       button.textContent = reps > 0 && reps < 10 ? `${label}    ${reps}/10` : label;
     }
     button.classList.toggle("current", chapterIndex === index);
-    button.classList.toggle("locked", !open && mode !== "watch");
+    button.classList.toggle("locked", !open);
     button.addEventListener("click", () => chooseChapter(chapterIndex));
     item.append(button);
     list.append(item);
@@ -513,7 +513,7 @@ function boardPoint(event) {
 function onPointerDown(event) {
   if (event.button !== 0 && event.pointerType === "mouse") return;
   const square = squareAt(event);
-  const chess = square && chapters.length && !playing && mode !== "watch" && !slide ? position() : null;
+  const chess = square && chapters.length && !playing && !slide && chapterOpen(current.progress, chapters, index) ? position() : null;
   const piece = chess && chess.get(square);
   const turn = chess && chess.turn();
   if (!piece || piece.color !== turn || turn !== trainee()) {
@@ -569,7 +569,7 @@ function onPointerUp(event) {
 }
 
 function onBoardTap(event) {
-  if (!chapters.length || playing || mode === "watch" || slide) return;
+  if (!chapters.length || playing || slide || !chapterOpen(current.progress, chapters, index)) return;
   const square = squareAt(event);
   if (!square) return;
   const chess = position();
@@ -605,6 +605,12 @@ function tryMove(from, to, dragged) {
     const expectedUci = expected.from + expected.to + expected.promotion;
     selected = "";
     if (!match || uci !== expectedUci) {
+      selected = "";
+      if (mode === "watch") {
+        message = "That is not the move in this line.";
+        render();
+        return;
+      }
       failed = true;
       message = "Not the move in this line. Try again starts this chapter from the beginning.";
       render();
@@ -616,7 +622,10 @@ function tryMove(from, to, dragged) {
     failed = false;
     playOpponent();
     const sameChapter = chapters[index] === chapter;
-    if (ply >= chapter.moves.length && sameChapter) finishLine();
+    if (ply >= chapter.moves.length && sameChapter) {
+      if (mode === "watch") message = "End of the line.";
+      else finishLine();
+    }
     const stillHere = chapters[index] === chapter && ply >= startPly;
     if (!stillHere) return;
     if (ply < chapter.moves.length) message = "Your move.";
@@ -684,7 +693,7 @@ function finishLine() {
 
 function chooseChapter(chapterIndex) {
   stopPlay();
-  if (mode !== "watch" && !chapterOpen(current.progress, chapters, chapterIndex)) {
+  if (!chapterOpen(current.progress, chapters, chapterIndex)) {
     const block = gateBlockFor(current.progress, chapters, chapterIndex);
     if (block !== null) {
       startGate(block);
@@ -768,15 +777,14 @@ function stepPlay() {
     const move = chapters[index].moves[ply];
     lastMove = { from: move.from, to: move.to };
     ply += 1;
-    message = playAll ? "Playing every chapter." : "Playing the line.";
+    message = playAll ? "Playing the open chapters." : "Playing the line.";
     render({ animateFrom: startPly });
     playTimer = window.setTimeout(stepPlay, speed === "slow" ? 5000 : 720);
     return;
   }
   if (playAll) {
-    let next = index + 1;
-    while (next < chapters.length && !chapters[next].moves.length) next += 1;
-    if (next < chapters.length) {
+    const next = nextPlayable(index + 1);
+    if (next >= 0) {
       index = next;
       ply = 0;
       lastMove = null;
@@ -787,9 +795,19 @@ function stepPlay() {
     }
   }
   const finishedAll = playAll;
+  const nextLocked = playAll && index + 1 < chapters.length && !chapterOpen(current.progress, chapters, index + 1);
   stopPlay();
-  message = finishedAll ? "End of the study." : "End of the line.";
+  if (nextLocked) message = "The next chapter is locked.";
+  else message = finishedAll ? "End of the study." : "End of the line.";
   render();
+}
+
+function nextPlayable(from) {
+  for (let chapterIndex = from; chapterIndex < chapters.length; chapterIndex += 1) {
+    if (!chapterOpen(current.progress, chapters, chapterIndex)) return -1;
+    if (chapters[chapterIndex].moves.length) return chapterIndex;
+  }
+  return -1;
 }
 
 function startPlay(all) {
@@ -800,21 +818,29 @@ function startPlay(all) {
     return;
   }
   stopPlay();
-  if (!chapters.some((chapter) => chapter.moves.length)) {
+  if (nextPlayable(0) < 0) {
     message = "These chapters have no moves to play.";
     render();
     return;
   }
+  if (!chapterOpen(current.progress, chapters, index)) {
+    index = nextPlayable(0);
+    ply = 0;
+    lastMove = null;
+  }
   if (ply >= chapters[index].moves.length) {
-    if (all && index + 1 < chapters.length) {
-      index += 1;
-      ply = 0;
-    } else if (!all) {
-      ply = 0;
+    if (all) {
+      const next = nextPlayable(index + 1);
+      if (next >= 0) {
+        index = next;
+        ply = 0;
+      } else {
+        ply = 0;
+      }
     } else {
-      index = 0;
       ply = 0;
     }
+    lastMove = null;
   }
   playing = true;
   playAll = all;
