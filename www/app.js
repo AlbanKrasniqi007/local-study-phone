@@ -15,6 +15,14 @@ import {
 const $ = (id) => document.getElementById(id);
 const PIECES = {};
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const BUNDLED = [
+  {
+    id: "bundled-vienna-gambit",
+    name: "Leela | Vienna Gambit",
+    file: "bundled/vienna-gambit.pgn",
+    progress: "bundled/vienna-gambit.progress.json",
+  },
+];
 
 let studies = [];
 let current = null;
@@ -548,6 +556,30 @@ async function saveCurrent() {
   await writeStudy(current);
 }
 
+function studyTitle(study) {
+  const match = String(study.pgn || "").match(/\[StudyName "([^"]+)"\]/);
+  return match ? match[1] : study.name;
+}
+
+async function seedBundled() {
+  for (const item of BUNDLED) {
+    if (studies.some((study) => study.id === item.id || studyTitle(study) === item.name)) continue;
+    const response = await fetch(item.file);
+    if (!response.ok) continue;
+    const study = parseStudy(await response.text(), item.name);
+    study.id = item.id;
+    study.name = item.name;
+    if (item.progress) {
+      const progress = await fetch(item.progress);
+      if (progress.ok) study.progress = normalizeProgress(await progress.json());
+    }
+    study.chapters = bindChapters(study).length;
+    if (!study.chapters) continue;
+    studies.push(study);
+    await writeStudy(study);
+  }
+}
+
 async function importStudy(file) {
   const text = await file.text();
   const study = parseStudy(text, file.name);
@@ -681,6 +713,7 @@ window.addEventListener("resize", fitBoard);
 
 loadPieces().then(async () => {
   studies = await readStudies();
+  await seedBundled();
   fitBoard();
   showHome();
 });

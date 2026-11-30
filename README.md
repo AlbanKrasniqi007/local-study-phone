@@ -8,6 +8,8 @@ Open the [phone release](https://github.com/AlbanKrasniqi007/local-study-phone/r
 
 This build installs on Android. An iPhone cannot install an app from GitHub.
 
+The Vienna Gambit study is already in the app, with the progress that was saved on the computer. Other studies still come across as files.
+
 ## Bring a study from the computer
 
 The computer keeps studies in:
