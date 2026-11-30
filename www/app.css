@@ -109,5 +109,9 @@ button { cursor: pointer; }
 
 #chapters button.current { background: #2c2824; }
 #chapters button.locked { color: var(--muted); }
+#chapters button .lock {
+  color: var(--ink);
+  margin-right: 8px;
+}
 
 .mode-on { outline: 2px solid var(--green); }
