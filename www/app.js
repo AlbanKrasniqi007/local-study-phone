@@ -40,6 +40,8 @@ let queue = [];
 let queueAt = 0;
 let gate = null;
 let lastMove = null;
+let slide = null;
+let slideToken = 0;
 
 const board = $("board");
 const ctx = board.getContext("2d");
@@ -160,10 +162,11 @@ function bindChapters(study) {
   return parsed;
 }
 
-function position() {
+function position(target = ply) {
   const chapter = chapters[index];
   const chess = new Chess(chapter.startFen);
-  for (let step = 0; step < ply; step += 1) chess.move(chapter.moves[step]);
+  const steps = Math.max(0, Math.min(target, chapter.moves.length));
+  for (let step = 0; step < steps; step += 1) chess.move(chapter.moves[step]);
   return chess;
 }
 
@@ -253,9 +256,20 @@ function openStudy(id) {
   render();
 }
 
-function render() {
+function render(options) {
   if (!current) return;
+  const animateFrom = options && Number.isInteger(options.animateFrom) ? options.animateFrom : null;
+  const distance = animateFrom === null ? 0 : Math.abs(ply - animateFrom);
+  stopSlide();
+  paintStudy();
+  if (animateFrom !== null && distance > 0 && distance <= 2 && chapters[index]) {
+    beginSlide(animateFrom, ply);
+    return;
+  }
   drawBoard();
+}
+
+function paintStudy() {
   $("status").textContent = message;
   const learning = mode === "preview" || mode === "train" || gate;
   $("reps").textContent = learning && chapters[index] ? unlockText(current.progress, chapters, index) : "";
@@ -288,10 +302,16 @@ function render() {
     button.type = "button";
     const open = mode === "watch" || chapterOpen(current.progress, chapters, chapterIndex);
     const reps = current.progress.lines[chapter.lineId]?.perfect || 0;
-    let label = `${chapterIndex + 1}. ${chapter.name}`;
-    if (!open && mode !== "watch") label = `Locked  ${label}`;
-    else if (reps > 0 && reps < 10) label = `${label}    ${reps}/10`;
-    button.textContent = label;
+    const label = `${chapterIndex + 1}. ${chapter.name}`;
+    button.replaceChildren();
+    if (!open && mode !== "watch") {
+      const icon = document.createElement("span");
+      icon.className = "lock";
+      icon.textContent = "🔒";
+      button.append(icon, document.createTextNode(` ${label}`));
+    } else {
+      button.textContent = reps > 0 && reps < 10 ? `${label}    ${reps}/10` : label;
+    }
     button.classList.toggle("current", chapterIndex === index);
     button.classList.toggle("locked", !open && mode !== "watch");
     button.addEventListener("click", () => chooseChapter(chapterIndex));
@@ -301,12 +321,22 @@ function render() {
 }
 
 function drawBoard() {
-  const chess = chapters.length ? position() : new Chess();
+  const motion = slide && slide.current;
+  const shownPly = motion ? (motion.forward ? motion.at : motion.at + 1) : ply;
+  const chess = chapters.length ? position(shownPly) : new Chess();
+  const move = motion && chapters[index] ? chapters[index].moves[motion.at] : null;
+  const before = move ? position(motion.at) : null;
+  const slides = before && move ? slidingPieces(before, move) : [];
+  const hidden = new Set(slides.map((item) => (motion.forward ? item.from : item.to)));
+  const capture = before && move ? capturedPiece(before, move) : null;
+  const progress = motion ? slide.progress : 1;
+  const showCapture = Boolean(capture) && (motion.forward ? progress < 0.62 : progress >= 0.62);
   const square = squareCss;
   ctx.setTransform(boardDpr, 0, 0, boardDpr, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, square * 8, square * 8);
   const color = trainee();
+  const marked = move || lastMove;
   for (let rank = 0; rank < 8; rank += 1) {
     for (let file = 0; file < 8; file += 1) {
       const light = (file + rank) % 2 === 0;
@@ -314,17 +344,119 @@ function drawBoard() {
       const y = rank * square;
       const name = squareName(file, rank);
       ctx.fillStyle = light ? "#f0d9b5" : "#b58863";
-      if (lastMove && (name === lastMove.from || name === lastMove.to)) ctx.fillStyle = light ? "#f6f669" : "#d6c93a";
+      if (marked && (name === marked.from || name === marked.to)) ctx.fillStyle = light ? "#f6f669" : "#d6c93a";
       if (name === selected) ctx.fillStyle = "#f4e04d";
       ctx.fillRect(x, y, square, square);
-      const piece = chess.get(name);
-      if (piece) {
-        const image = PIECE_BITMAPS[`${piece.color}${piece.type.toUpperCase()}@${piecePx}`];
-        if (image) ctx.drawImage(image, x, y, square, square);
-      }
       drawCoordinate(name, x, y, square, light, color);
+      const capturedHere = capture && name === capture.square;
+      if (hidden.has(name) && !(capturedHere && showCapture)) continue;
+      if (capturedHere && !showCapture) continue;
+      const piece = capture && name === capture.square && showCapture && !motion.forward
+        ? capture.piece
+        : chess.get(name);
+      drawPiece(piece, x, y, square);
     }
   }
+  for (const item of slides) {
+    const start = squareOrigin(motion.forward ? item.from : item.to);
+    const end = squareOrigin(motion.forward ? item.to : item.from);
+    drawPiece(
+      item.piece,
+      start.x + (end.x - start.x) * progress,
+      start.y + (end.y - start.y) * progress,
+      square,
+    );
+  }
+}
+
+function drawPiece(piece, x, y, square) {
+  if (!piece) return;
+  const image = PIECE_BITMAPS[`${piece.color}${piece.type.toUpperCase()}@${piecePx}`];
+  if (image) ctx.drawImage(image, x, y, square, square);
+}
+
+function slidingPieces(before, move) {
+  const piece = before.get(move.from);
+  if (!piece) return [];
+  const slides = [{ from: move.from, to: move.to, piece }];
+  if (piece.type === "k" && Math.abs(move.from.charCodeAt(0) - move.to.charCodeAt(0)) === 2) {
+    const rank = move.from[1];
+    const kingside = move.to.charCodeAt(0) > move.from.charCodeAt(0);
+    const rookFrom = `${kingside ? "h" : "a"}${rank}`;
+    const rook = before.get(rookFrom);
+    if (rook) slides.push({ from: rookFrom, to: `${kingside ? "f" : "d"}${rank}`, piece: rook });
+  }
+  return slides;
+}
+
+function capturedPiece(before, move) {
+  const mover = before.get(move.from);
+  const taken = before.get(move.to);
+  if (taken) return { square: move.to, piece: taken };
+  if (mover && mover.type === "p" && move.from[0] !== move.to[0]) {
+    const square = move.to[0] + move.from[1];
+    const pawn = before.get(square);
+    if (pawn) return { square, piece: pawn };
+  }
+  return null;
+}
+
+function squareOrigin(name) {
+  const file = "abcdefgh".indexOf(name[0]);
+  const rank = Number(name[1]) - 1;
+  const color = trainee();
+  const screenFile = color === "w" ? file : 7 - file;
+  const screenRank = color === "w" ? 7 - rank : rank;
+  return { x: screenFile * squareCss, y: screenRank * squareCss };
+}
+
+function stopSlide() {
+  slideToken += 1;
+  slide = null;
+}
+
+function beginSlide(fromPly, toPly) {
+  const forward = toPly > fromPly;
+  const steps = [];
+  const low = Math.min(fromPly, toPly);
+  const high = Math.max(fromPly, toPly);
+  for (let at = low; at < high; at += 1) {
+    if (chapters[index].moves[at]) steps.push({ at, forward });
+  }
+  if (!forward) steps.reverse();
+  if (!steps.length) {
+    drawBoard();
+    return;
+  }
+  const token = slideToken;
+  slide = { steps, cursor: 0, started: performance.now(), duration: 190, hold: 80, progress: 0, current: steps[0] };
+  const tick = () => {
+    if (token !== slideToken || !slide) return;
+    const elapsed = performance.now() - slide.started;
+    if (elapsed < 0) {
+      requestAnimationFrame(tick);
+      return;
+    }
+    const raw = Math.min(1, elapsed / slide.duration);
+    slide.progress = raw * raw * (3 - 2 * raw);
+    slide.current = slide.steps[slide.cursor];
+    drawBoard();
+    if (raw < 1) {
+      requestAnimationFrame(tick);
+      return;
+    }
+    if (slide.cursor + 1 < slide.steps.length) {
+      slide.cursor += 1;
+      slide.started = performance.now() + slide.hold;
+      slide.progress = 0;
+      slide.current = slide.steps[slide.cursor];
+      requestAnimationFrame(tick);
+      return;
+    }
+    slide = null;
+    drawBoard();
+  };
+  requestAnimationFrame(tick);
 }
 
 function drawCoordinate(name, x, y, square, light, color) {
@@ -358,7 +490,7 @@ function squareAt(event) {
 }
 
 function onBoardTap(event) {
-  if (!chapters.length || playing || mode === "watch") return;
+  if (!chapters.length || playing || mode === "watch" || slide) return;
   const square = squareAt(event);
   if (!square) return;
   const chess = position();
@@ -399,13 +531,17 @@ function tryMove(from, to) {
       render();
       return;
     }
+    const startPly = ply;
     ply += 1;
     lastMove = { from, to };
     failed = false;
     playOpponent();
-    if (ply >= chapter.moves.length) finishLine();
-    else message = "Your move.";
-    render();
+    const sameChapter = chapters[index] === chapter;
+    if (ply >= chapter.moves.length && sameChapter) finishLine();
+    const stillHere = chapters[index] === chapter && ply >= startPly;
+    if (!stillHere) return;
+    if (ply < chapter.moves.length) message = "Your move.";
+    render({ animateFrom: startPly });
   };
   if (choices.some((move) => move.promotion)) {
     const wanted = expected.promotion || "q";
@@ -433,7 +569,7 @@ function restartChapter() {
   message = trainee() === "b" ? "Your move as Black." : "Your move as White.";
   playOpponent();
   if (ply >= chapters[index].moves.length) message = "This chapter has no moves for you.";
-  render();
+  render(ply > 0 && ply <= 2 ? { animateFrom: 0 } : undefined);
 }
 
 function finishLine() {
@@ -551,11 +687,12 @@ function stopPlay() {
 function stepPlay() {
   if (!playing || !chapters.length) return;
   if (ply < chapters[index].moves.length) {
+    const startPly = ply;
     const move = chapters[index].moves[ply];
     lastMove = { from: move.from, to: move.to };
     ply += 1;
     message = playAll ? "Playing every chapter." : "Playing the line.";
-    render();
+    render({ animateFrom: startPly });
     playTimer = window.setTimeout(stepPlay, speed === "slow" ? 5000 : 720);
     return;
   }
@@ -791,22 +928,27 @@ $("play").addEventListener("click", () => startPlay(false));
 $("play-all").addEventListener("click", () => startPlay(true));
 $("backward").addEventListener("click", () => {
   stopPlay();
-  if (ply > 0) {
-    ply -= 1;
-    const move = chapters[index].moves[ply];
-    lastMove = ply ? { from: chapters[index].moves[ply - 1].from, to: chapters[index].moves[ply - 1].to } : null;
-    if (move) lastMove = ply ? lastMove : null;
+  if (ply <= 0) {
+    render();
+    return;
   }
-  render();
+  const startPly = ply;
+  ply -= 1;
+  const previous = chapters[index].moves[ply - 1];
+  lastMove = previous ? { from: previous.from, to: previous.to } : null;
+  render({ animateFrom: startPly });
 });
 $("forward").addEventListener("click", () => {
   stopPlay();
-  if (ply < chapters[index].moves.length) {
-    const move = chapters[index].moves[ply];
-    lastMove = { from: move.from, to: move.to };
-    ply += 1;
+  if (ply >= chapters[index].moves.length) {
+    render();
+    return;
   }
-  render();
+  const startPly = ply;
+  const move = chapters[index].moves[ply];
+  lastMove = { from: move.from, to: move.to };
+  ply += 1;
+  render({ animateFrom: startPly });
 });
 $("flip").addEventListener("click", () => setSide(trainee() === "b" ? "white" : "black"));
 $("side-white").addEventListener("click", () => setSide("white"));
