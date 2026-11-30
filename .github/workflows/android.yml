@@ -24,6 +24,8 @@ jobs:
         run: npm ci
       - name: Add the Android project
         run: npx cap add android
+      - name: Use the desktop king icon
+        run: python scripts/apply_icon.py
       - name: Copy the app into the Android project
         run: npx cap sync android
       - name: Build the installable app
