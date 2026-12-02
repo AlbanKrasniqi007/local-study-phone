@@ -44,6 +44,7 @@ let failed = false;
 let succeeded = false;
 let runMistakes = 0;
 let retryGate = null;
+let lastGateOrder = [];
 let queue = [];
 let queueAt = 0;
 let gate = null;
@@ -889,6 +890,19 @@ function chooseChapter(chapterIndex) {
   restartChapter();
 }
 
+function shuffleLines(lines) {
+  const order = lines.slice();
+  for (let slot = order.length - 1; slot > 0; slot -= 1) {
+    const swap = Math.floor(Math.random() * (slot + 1));
+    [order[slot], order[swap]] = [order[swap], order[slot]];
+  }
+  return order;
+}
+
+function sameOrder(left, right) {
+  return left.length === right.length && left.every((line, index) => line === right[index]);
+}
+
 function startGate(block) {
   const lines = gateLines(current.progress, chapters, block);
   if (!lines.length) {
@@ -896,8 +910,11 @@ function startGate(block) {
     render();
     return;
   }
+  let order = shuffleLines(lines);
+  if (lines.length > 1 && sameOrder(order, lastGateOrder)) order.push(order.shift());
+  lastGateOrder = order.slice();
   gate = block;
-  queue = lines.slice();
+  queue = order;
   queueAt = 0;
   retryGate = null;
   mode = "test";
@@ -1329,30 +1346,35 @@ function preparePieces() {
 
 function fitBoard() {
   const stage = $("board-stage");
+  const column = stage ? stage.closest(".board-column") : null;
   const pane = stage ? stage.closest(".pane-board") : null;
   const parentWidth = stage ? stage.clientWidth : 360;
-  if (parentWidth < 8) return;
-  let room = parentWidth;
-  if (pane) {
-    const scroll = $("chapter-scroll");
-    let used = 0;
-    for (const child of pane.children) {
-      if (child === stage || child === scroll || child.hidden) continue;
-      const style = getComputedStyle(child);
-      used += child.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
-    }
-    const paneStyle = getComputedStyle(pane);
-    const stageStyle = getComputedStyle(stage);
-    const inner = pane.clientHeight - parseFloat(paneStyle.paddingTop) - parseFloat(paneStyle.paddingBottom);
-    const stageMargin = parseFloat(stageStyle.marginTop) + parseFloat(stageStyle.marginBottom);
-    let reserve = 0;
-    if (scroll && !scroll.hidden) {
-      const scrollStyle = getComputedStyle(scroll);
-      reserve = (parseFloat(scrollStyle.minHeight) || 0) + parseFloat(scrollStyle.marginTop) + parseFloat(scrollStyle.marginBottom);
-    }
-    room = inner - used - stageMargin - reserve;
+  if (!stage || !column || !pane || parentWidth < 8) return;
+  const wide = window.matchMedia("(min-width: 900px) and (min-height: 700px) and (orientation: landscape)").matches;
+  const scroll = $("chapter-scroll");
+  let used = 0;
+  for (const child of column.children) {
+    if (child === stage || child.hidden) continue;
+    const style = getComputedStyle(child);
+    used += child.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
   }
-  const css = Math.floor(Math.min(parentWidth, Math.max(room, 0), 720));
+  const paneStyle = getComputedStyle(pane);
+  const stageStyle = getComputedStyle(stage);
+  const inner = pane.clientHeight - parseFloat(paneStyle.paddingTop) - parseFloat(paneStyle.paddingBottom);
+  const stageMargin = parseFloat(stageStyle.marginTop) + parseFloat(stageStyle.marginBottom);
+  let reserve = 0;
+  if (!wide && scroll && !scroll.hidden) {
+    const scrollStyle = getComputedStyle(scroll);
+    const minList = parseFloat(scrollStyle.minHeight) || 120;
+    const margins = parseFloat(scrollStyle.marginTop) + parseFloat(scrollStyle.marginBottom);
+    const tablet = window.matchMedia("(min-width: 700px) and (min-height: 700px)").matches;
+    const want = tablet ? Math.max(minList, Math.min(260, Math.round(inner * 0.24))) : minList;
+    const boardFloor = Math.round(Math.min(parentWidth, parentWidth * 0.86));
+    const maxReserve = Math.max(minList, inner - used - stageMargin - boardFloor);
+    reserve = Math.min(want, maxReserve) + margins;
+  }
+  const room = inner - used - stageMargin - reserve;
+  const css = Math.floor(Math.min(parentWidth, Math.max(room, 0)));
   if (css < 64) return;
   boardDpr = Math.min(window.devicePixelRatio || 1, 3);
   piecePx = Math.max(40, Math.floor((css * boardDpr) / 8));
@@ -1362,6 +1384,14 @@ function fitBoard() {
   const cssSize = sizePx / boardDpr;
   board.style.width = `${cssSize}px`;
   board.style.height = `${cssSize}px`;
+  column.style.setProperty("--board-size", `${cssSize}px`);
+  if (wide && scroll && !scroll.hidden) {
+    column.style.flex = "0 0 auto";
+    column.style.width = `${Math.ceil(cssSize)}px`;
+  } else {
+    column.style.flex = "";
+    column.style.width = "";
+  }
   squareCss = cssSize / 8;
   preparePieces();
   if (current) drawBoard();
@@ -1432,7 +1462,10 @@ board.addEventListener("pointermove", onPointerMove);
 board.addEventListener("pointerup", onPointerUp);
 board.addEventListener("pointercancel", onPointerUp);
 board.addEventListener("contextmenu", (event) => event.preventDefault());
-window.addEventListener("resize", fitBoard);
+window.addEventListener("resize", () => requestAnimationFrame(() => fitBoard()));
+window.matchMedia("(min-width: 900px) and (min-height: 700px) and (orientation: landscape)").addEventListener("change", () => {
+  requestAnimationFrame(() => fitBoard());
+});
 
 loadPieces().then(async () => {
   studies = await readStudies();
