@@ -30,11 +30,12 @@ jobs:
         run: npx cap sync android
       - name: Sign with the same key so an update can replace the app
         env:
-          VERSION_CODE: ${{ github.run_number + 100 }}
           LOCAL_STUDY_STORE_PASSWORD: ${{ secrets.LOCAL_STUDY_STORE_PASSWORD }}
           LOCAL_STUDY_KEY_PASSWORD: ${{ secrets.LOCAL_STUDY_KEY_PASSWORD }}
           LOCAL_STUDY_KEYSTORE_B64: ${{ secrets.LOCAL_STUDY_KEYSTORE_B64 }}
-        run: python scripts/prepare_android_update.py
+        run: |
+          export VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          python scripts/prepare_android_update.py
       - name: Build the installable app
         env:
           LOCAL_STUDY_STORE_PASSWORD: ${{ secrets.LOCAL_STUDY_STORE_PASSWORD }}
