@@ -229,7 +229,7 @@ function closeSheet() {
 
 function showStudyTab(tab) {
   studyTab = tab;
-  for (const name of ["board", "chapters", "stats"]) {
+  for (const name of ["board", "stats"]) {
     const pane = $(`pane-${name}`);
     const button = $(`tab-${name}`);
     if (pane) pane.hidden = name !== tab;
@@ -326,8 +326,9 @@ function render(options) {
 function paintStudy() {
   $("status").textContent = message;
   const testing = gate !== null;
-  $("chapter-label").hidden = testing;
-  $("chapter-label").textContent = testing || !chapters[index] ? "" : `${index + 1}. ${chapters[index].name}`;
+  const hideName = testing || mode === "train";
+  $("chapter-label").hidden = hideName;
+  $("chapter-label").textContent = hideName || !chapters[index] ? "" : `${index + 1}. ${chapters[index].name}`;
   const learning = mode === "preview" || mode === "train" || mode === "test" || gate !== null;
   if (gate !== null && queue.length) {
     $("reps").textContent = `Test ${queueAt + 1} of ${queue.length}. A perfect score opens the next chapter.`;
@@ -350,9 +351,13 @@ function paintStudy() {
   const hideBar = mode !== "watch" || gate !== null;
   const wasHidden = bar.hidden;
   bar.hidden = hideBar;
+  const chapterScroll = $("chapter-scroll");
+  const hideList = mode === "train" || mode === "test" || gate !== null;
+  const listWasHidden = chapterScroll ? chapterScroll.hidden : false;
+  if (chapterScroll) chapterScroll.hidden = hideList;
   const copy = document.querySelector(".board-copy");
   const copyHeight = copy ? copy.offsetHeight : 0;
-  if (studyTab === "board" && (wasHidden !== hideBar || copyHeight !== lastCopyHeight)) {
+  if (studyTab === "board" && (wasHidden !== hideBar || copyHeight !== lastCopyHeight || listWasHidden !== hideList)) {
     lastCopyHeight = copyHeight;
     requestAnimationFrame(() => fitBoard());
   }
@@ -391,6 +396,9 @@ function paintStudy() {
     verdict.append(button);
   }
   const list = $("chapters");
+  const scroller = $("chapter-scroll");
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  const previousIndex = list.dataset.index;
   list.innerHTML = "";
   chapters.forEach((chapter, chapterIndex) => {
     const item = document.createElement("li");
@@ -400,27 +408,41 @@ function paintStudy() {
     const reps = current.progress.lines[chapter.lineId]?.perfect || 0;
     const name = document.createElement("span");
     name.className = "chapter-name";
+    const conceal = (gate !== null || mode === "train") && chapterIndex === index;
+    const title = conceal ? `${chapterIndex + 1}.` : `${chapterIndex + 1}. ${chapter.name}`;
     if (!open) {
       const icon = document.createElement("span");
       icon.className = "lock";
       icon.textContent = "🔒 ";
-      name.append(icon, document.createTextNode(`${chapterIndex + 1}. ${chapter.name}`));
+      name.append(icon, document.createTextNode(title));
     } else {
-      name.textContent = `${chapterIndex + 1}. ${chapter.name}`;
+      name.textContent = title;
     }
     button.replaceChildren(name);
-    if (open && reps > 0) {
+    button.classList.toggle("current", chapterIndex === index);
+    button.classList.toggle("locked", !open);
+    if (open) {
       const pill = document.createElement("span");
       pill.className = reps >= 10 ? "pill done" : "pill";
       pill.textContent = reps >= 10 ? "Unlocked" : `${reps}/10`;
       button.append(pill);
     }
-    button.classList.toggle("current", chapterIndex === index);
-    button.classList.toggle("locked", !open);
     button.addEventListener("click", () => chooseChapter(chapterIndex));
     item.append(button);
     list.append(item);
   });
+  list.dataset.index = String(index);
+  if (!scroller) return;
+  scroller.scrollTop = savedScroll;
+  if (previousIndex !== String(index)) {
+    const currentButton = list.querySelector("button.current");
+    if (currentButton) {
+      const box = scroller.getBoundingClientRect();
+      const row = currentButton.getBoundingClientRect();
+      if (row.top < box.top) scroller.scrollTop -= box.top - row.top + 8;
+      else if (row.bottom > box.bottom) scroller.scrollTop += row.bottom - box.bottom + 8;
+    }
+  }
 }
 
 function drawBoard() {
@@ -1146,18 +1168,32 @@ function studyTitle(study) {
   return match ? match[1] : study.name;
 }
 
+function learnedLines(progress) {
+  return Object.values(progress?.lines || {}).filter((card) => card && card.perfect >= 10).length;
+}
+
 async function seedBundled() {
   for (const item of BUNDLED) {
-    if (studies.some((study) => study.id === item.id || studyTitle(study) === item.name)) continue;
+    let bundledProgress = null;
+    if (item.progress) {
+      const progress = await fetch(item.progress);
+      if (progress.ok) bundledProgress = normalizeProgress(await progress.json());
+    }
+    const existing = studies.find((study) => study.id === item.id || studyTitle(study) === item.name);
+    if (existing) {
+      if (bundledProgress && learnedLines(normalizeProgress(existing.progress)) < learnedLines(bundledProgress)) {
+        existing.progress = bundledProgress;
+        existing.chapters = bindChapters(existing).length;
+        await writeStudy(existing);
+      }
+      continue;
+    }
     const response = await fetch(item.file);
     if (!response.ok) continue;
     const study = parseStudy(await response.text(), item.name);
     study.id = item.id;
     study.name = item.name;
-    if (item.progress) {
-      const progress = await fetch(item.progress);
-      if (progress.ok) study.progress = normalizeProgress(await progress.json());
-    }
+    if (bundledProgress) study.progress = bundledProgress;
     study.chapters = bindChapters(study).length;
     if (!study.chapters) continue;
     studies.push(study);
@@ -1298,9 +1334,10 @@ function fitBoard() {
   if (parentWidth < 8) return;
   let room = parentWidth;
   if (pane) {
+    const scroll = $("chapter-scroll");
     let used = 0;
     for (const child of pane.children) {
-      if (child === stage || child.hidden) continue;
+      if (child === stage || child === scroll || child.hidden) continue;
       const style = getComputedStyle(child);
       used += child.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
     }
@@ -1308,7 +1345,12 @@ function fitBoard() {
     const stageStyle = getComputedStyle(stage);
     const inner = pane.clientHeight - parseFloat(paneStyle.paddingTop) - parseFloat(paneStyle.paddingBottom);
     const stageMargin = parseFloat(stageStyle.marginTop) + parseFloat(stageStyle.marginBottom);
-    room = inner - used - stageMargin;
+    let reserve = 0;
+    if (scroll && !scroll.hidden) {
+      const scrollStyle = getComputedStyle(scroll);
+      reserve = (parseFloat(scrollStyle.minHeight) || 0) + parseFloat(scrollStyle.marginTop) + parseFloat(scrollStyle.marginBottom);
+    }
+    room = inner - used - stageMargin - reserve;
   }
   const css = Math.floor(Math.min(parentWidth, Math.max(room, 0), 720));
   if (css < 64) return;
@@ -1327,7 +1369,6 @@ function fitBoard() {
 
 $("back").addEventListener("click", showHome);
 $("tab-board").addEventListener("click", () => showStudyTab("board"));
-$("tab-chapters").addEventListener("click", () => showStudyTab("chapters"));
 $("tab-stats").addEventListener("click", () => showStudyTab("stats"));
 $("import-study").addEventListener("change", (event) => {
   const file = event.target.files[0];

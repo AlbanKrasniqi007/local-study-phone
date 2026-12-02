@@ -72,10 +72,10 @@
         <button id="mode-train" type="button">Train</button>
         <button id="mode-test" type="button">Test</button>
       </div>
-    </section>
-    <section id="pane-chapters" class="pane" hidden>
-      <p class="hint pane-note">A clean preview, from the first move to the last, counts toward 10. Ten clean runs open the next chapter.</p>
-      <ul id="chapters"></ul>
+      <div id="chapter-scroll" class="chapter-scroll">
+        <p class="hint pane-note">A clean preview, from the first move to the last, counts toward 10. Ten clean runs open the next chapter.</p>
+        <ul id="chapters"></ul>
+      </div>
     </section>
     <section id="pane-stats" class="pane" hidden>
       <section id="stats" class="stats" aria-label="Statistics">
@@ -105,7 +105,6 @@
     </section>
     <nav class="tabs" aria-label="Study sections">
       <button id="tab-board" type="button" class="tab-on" aria-selected="true">Board</button>
-      <button id="tab-chapters" type="button" aria-selected="false">Chapters</button>
       <button id="tab-stats" type="button" aria-selected="false">Stats</button>
     </nav>
     <div id="sheet" class="sheet" hidden>

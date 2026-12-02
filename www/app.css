@@ -321,10 +321,21 @@ main {
 
 #export-stats { width: 100%; font-weight: 650; }
 
+.chapter-scroll {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+
+#chapter-scroll[hidden] { display: none; }
+
 .tabs {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
   padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
