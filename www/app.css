@@ -520,8 +520,6 @@ main {
 .sheet .group-label { margin: 12px 0 6px; }
 .sheet .hint { margin-top: 6px; }
 
-#speed { width: 100%; }
-
 #apply-train { width: 100%; margin-top: 8px; font-weight: 700; }
 
 #apply-train.applied {
@@ -554,11 +552,38 @@ main {
   font-weight: 650;
 }
 
-#delete-study {
+#delete-study,
+#reset-progress,
+#confirm-ok {
   color: #ffb4ae;
   border-color: #6e2c28;
   background: transparent;
 }
+
+.confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.62);
+}
+
+.confirm[hidden] { display: none; }
+
+.confirm-card {
+  width: min(100%, 420px);
+  background: #1d1a17;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px 16px 16px;
+}
+
+.confirm-card p { margin: 0 0 16px; }
+
+#confirm-ok { font-weight: 700; }
 
 select:disabled, input:disabled { opacity: 0.45; }
 

@@ -123,7 +123,10 @@
         </div>
         <p class="hint">Automatic uses the color stored on each chapter. White or Black plays every chapter from that side, and you can switch back.</p>
         <p class="group-label">Playback</p>
-        <button id="speed" type="button">Fast</button>
+        <div class="controls">
+          <button id="speed-slow" type="button">Slow</button>
+          <button id="speed-fast" type="button" class="mode-on">Fast</button>
+        </div>
         <p class="group-label">Training</p>
         <div class="row">
           <label class="select">Lines
@@ -146,12 +149,22 @@
             <input id="import-progress" type="file" accept=".json,application/json">
           </label>
           <button id="export-progress" type="button">Export progress</button>
+          <button id="reset-progress" type="button">Delete progress</button>
           <button id="delete-study" type="button">Delete from this phone</button>
         </div>
       </div>
     </div>
     <p id="toast" class="toast" hidden></p>
   </main>
+  <div id="confirm" class="confirm" hidden>
+    <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirm-text">
+      <p id="confirm-text"></p>
+      <div class="controls">
+        <button id="confirm-cancel" type="button">Cancel</button>
+        <button id="confirm-ok" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
   <script type="module" src="app.js"></script>
 </body>
 </html>

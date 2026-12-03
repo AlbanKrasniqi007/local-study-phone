@@ -45,6 +45,7 @@ let succeeded = false;
 let runMistakes = 0;
 let retryGate = null;
 let lastGateOrder = [];
+let confirmWait = null;
 let queue = [];
 let queueAt = 0;
 let gate = null;
@@ -373,7 +374,8 @@ function paintStudy() {
   $("mode-test").classList.toggle("mode-on", mode === "test" || gate !== null);
   $("mode-test").classList.toggle("needs-test", testDue);
   $("mode-test").setAttribute("aria-label", testDue ? "Test, required to open the next chapters" : "Test");
-  $("speed").textContent = speed === "fast" ? "Fast" : "Slow";
+  $("speed-slow").classList.toggle("mode-on", speed === "slow");
+  $("speed-fast").classList.toggle("mode-on", speed === "fast");
   $("side-white").classList.toggle("mode-on", activeSide() === "white");
   $("side-black").classList.toggle("mode-on", activeSide() === "black");
   $("side-auto").classList.toggle("mode-on", activeSide() === "auto");
@@ -1198,7 +1200,7 @@ async function seedBundled() {
     }
     const existing = studies.find((study) => study.id === item.id || studyTitle(study) === item.name);
     if (existing) {
-      if (bundledProgress && learnedLines(normalizeProgress(existing.progress)) < learnedLines(bundledProgress)) {
+      if (!existing.progressCleared && bundledProgress && learnedLines(normalizeProgress(existing.progress)) < learnedLines(bundledProgress)) {
         existing.progress = bundledProgress;
         existing.chapters = bindChapters(existing).length;
         await writeStudy(existing);
@@ -1241,6 +1243,7 @@ async function importProgress(file) {
     return;
   }
   current.progress = normalizeProgress(raw);
+  current.progressCleared = false;
   if (current.progress.side) current.side = current.progress.side;
   chapters = bindChapters(current);
   await saveCurrent();
@@ -1273,6 +1276,66 @@ async function exportStudyProgress(study) {
 
 function exportProgress() {
   if (current) return exportStudyProgress(current);
+}
+
+function clearedProgress(study) {
+  const progress = emptyProgress();
+  const side = study.side || (study.progress && study.progress.side) || "";
+  if (side === "white" || side === "black" || side === "auto") progress.side = side;
+  return progress;
+}
+
+function askConfirm(message, acceptLabel) {
+  return new Promise((resolve) => {
+    $("confirm-text").textContent = message;
+    $("confirm-ok").textContent = acceptLabel;
+    $("confirm").hidden = false;
+    confirmWait = resolve;
+  });
+}
+
+function answerConfirm(accepted) {
+  const resolve = confirmWait;
+  confirmWait = null;
+  $("confirm").hidden = true;
+  if (resolve) resolve(accepted);
+}
+
+async function resetStudyProgress(study) {
+  if (!study) return;
+  const name = study.name || "this study";
+  const accepted = await askConfirm(
+    `Delete the progress for ${name}? This cannot be undone. The chapters stay, and you start again from chapter 1.`,
+    "Delete progress"
+  );
+  if (!accepted) return;
+  study.progress = clearedProgress(study);
+  study.progressCleared = true;
+  study.side = study.progress.side;
+  await writeStudy(study);
+  if (!current || current.id !== study.id) {
+    showHome();
+    return;
+  }
+  stopPlay();
+  closeSheet();
+  chapters = bindChapters(current);
+  index = 0;
+  ply = 0;
+  failed = false;
+  succeeded = false;
+  runMistakes = 0;
+  retryGate = null;
+  lastGateOrder = [];
+  queue = [];
+  queueAt = 0;
+  gate = null;
+  mode = "watch";
+  message = "Progress cleared. Chapter 1 is ready.";
+  $("scope").value = current.progress.training.scope;
+  $("scope-count").value = trainFieldValue(current.progress.training);
+  refreshTrainReady();
+  render();
 }
 
 function randomId() {
@@ -1412,8 +1475,14 @@ $("import-progress").addEventListener("change", (event) => {
 });
 $("export-progress").addEventListener("click", exportProgress);
 $("export-stats").addEventListener("click", exportProgress);
+$("reset-progress").addEventListener("click", () => resetStudyProgress(current));
 $("delete-study").addEventListener("click", async () => {
-  if (!current || !confirm(`Delete ${current.name} from this phone?`)) return;
+  if (!current) return;
+  const accepted = await askConfirm(
+    `Delete ${current.name} from this phone? This cannot be undone.`,
+    "Delete from this phone"
+  );
+  if (!accepted) return;
   await removeStudy(current.id);
   studies = studies.filter((study) => study.id !== current.id);
   showHome();
@@ -1425,6 +1494,9 @@ $("mode-test").addEventListener("click", () => { closeSheet(); setMode("test"); 
 $("menu").addEventListener("click", () => { $("sheet").hidden = !$("sheet").hidden; });
 $("sheet-close").addEventListener("click", closeSheet);
 $("sheet").addEventListener("click", (event) => { if (event.target === $("sheet")) closeSheet(); });
+$("confirm-cancel").addEventListener("click", () => answerConfirm(false));
+$("confirm-ok").addEventListener("click", () => answerConfirm(true));
+$("confirm").addEventListener("click", (event) => { if (event.target === $("confirm")) answerConfirm(false); });
 $("play").addEventListener("click", () => startPlay(false));
 $("play-all").addEventListener("click", () => startPlay(true));
 function goTo(target) {
@@ -1450,10 +1522,8 @@ $("flip").addEventListener("click", () => setSide(trainee() === "b" ? "white" : 
 $("side-white").addEventListener("click", () => setSide("white"));
 $("side-black").addEventListener("click", () => setSide("black"));
 $("side-auto").addEventListener("click", () => setSide("auto"));
-$("speed").addEventListener("click", () => {
-  speed = speed === "fast" ? "slow" : "fast";
-  render();
-});
+$("speed-slow").addEventListener("click", () => { speed = "slow"; render(); });
+$("speed-fast").addEventListener("click", () => { speed = "fast"; render(); });
 $("scope").addEventListener("change", () => markTrainReady(""));
 $("scope-count").addEventListener("input", () => markTrainReady(""));
 $("apply-train").addEventListener("click", applyTraining);
