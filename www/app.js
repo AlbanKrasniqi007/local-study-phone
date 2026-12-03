@@ -19,14 +19,6 @@ import {
 
 const $ = (id) => document.getElementById(id);
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-const BUNDLED = [
-  {
-    id: "bundled-vienna-gambit",
-    name: "Leela | Vienna Gambit",
-    file: "bundled/vienna-gambit.pgn",
-    progress: "bundled/vienna-gambit.progress.json",
-  },
-];
 
 let studies = [];
 let current = null;
@@ -1182,44 +1174,6 @@ async function saveCurrent() {
   await writeStudy(current);
 }
 
-function studyTitle(study) {
-  const match = String(study.pgn || "").match(/\[StudyName "([^"]+)"\]/);
-  return match ? match[1] : study.name;
-}
-
-function learnedLines(progress) {
-  return Object.values(progress?.lines || {}).filter((card) => card && card.perfect >= 10).length;
-}
-
-async function seedBundled() {
-  for (const item of BUNDLED) {
-    let bundledProgress = null;
-    if (item.progress) {
-      const progress = await fetch(item.progress);
-      if (progress.ok) bundledProgress = normalizeProgress(await progress.json());
-    }
-    const existing = studies.find((study) => study.id === item.id || studyTitle(study) === item.name);
-    if (existing) {
-      if (!existing.progressCleared && bundledProgress && learnedLines(normalizeProgress(existing.progress)) < learnedLines(bundledProgress)) {
-        existing.progress = bundledProgress;
-        existing.chapters = bindChapters(existing).length;
-        await writeStudy(existing);
-      }
-      continue;
-    }
-    const response = await fetch(item.file);
-    if (!response.ok) continue;
-    const study = parseStudy(await response.text(), item.name);
-    study.id = item.id;
-    study.name = item.name;
-    if (bundledProgress) study.progress = bundledProgress;
-    study.chapters = bindChapters(study).length;
-    if (!study.chapters) continue;
-    studies.push(study);
-    await writeStudy(study);
-  }
-}
-
 async function importStudy(file) {
   const text = await file.text();
   const study = parseStudy(text, file.name);
@@ -1539,7 +1493,6 @@ window.matchMedia("(min-width: 900px) and (min-height: 700px) and (orientation: 
 
 loadPieces().then(async () => {
   studies = await readStudies();
-  await seedBundled();
   fitBoard();
   showHome();
 });

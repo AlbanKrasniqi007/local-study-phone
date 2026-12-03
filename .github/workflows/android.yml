@@ -50,5 +50,4 @@ jobs:
           files: LocalStudy.apk
           make_latest: true
           body: |
-            Download LocalStudy.apk on the phone and open it. Android can update this app in place and keep the studies on the phone.
-            The Vienna Gambit study in this build has the first 10 chapters unlocked, with the test waiting before chapter 11.
+            Download LocalStudy.apk on the phone and open it. Android can update this app in place. Studies already on the phone, and their progress, stay there. A new install starts empty until a study is imported.
