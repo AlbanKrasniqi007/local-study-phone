@@ -313,7 +313,7 @@ main {
   border-color: transparent;
 }
 
-#verdict:not([hidden]) { margin: 8px 0 0; flex: none; }
+#verdict:not([hidden]) { margin: 0 0 8px; flex: none; }
 
 #verdict button {
   width: 100%;
