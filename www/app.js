@@ -295,7 +295,8 @@ function paintStudy() {
   if (chapterScroll) chapterScroll.hidden = hideList;
   const copy = document.querySelector(".board-copy");
   const copyHeight = copy ? copy.offsetHeight : 0;
-  if (studyTab === "board" && (wasHidden !== hideBar || copyHeight !== lastCopyHeight || listWasHidden !== hideList)) {
+  const verdictWasHidden = $("verdict").hidden;
+  if (studyTab === "board" && (wasHidden !== hideBar || copyHeight !== lastCopyHeight || listWasHidden !== hideList || verdictWasHidden !== (!failed && !succeeded))) {
     lastCopyHeight = copyHeight;
     requestAnimationFrame(() => fitBoard());
   }
