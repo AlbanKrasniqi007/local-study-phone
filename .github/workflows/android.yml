@@ -1,4 +1,4 @@
-name: Android
+name: Phone
 
 on:
   push:
@@ -8,8 +8,12 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: phone-release
+  cancel-in-progress: false
+
 jobs:
-  apk:
+  android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,13 +47,90 @@ jobs:
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - name: Name the download
         run: cp android/app/build/outputs/apk/debug/app-debug.apk LocalStudy.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: LocalStudy.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm ci
+      - name: Add the iOS project
+        run: npx cap add ios
+      - name: Copy the app into the iOS project
+        run: npx cap sync ios
+      - name: Use the desktop king icon and leave signing to the installer
+        run: |
+          set -euo pipefail
+          icon_dir=$(find ios/App/App/Assets.xcassets -type d -name 'AppIcon.appiconset')
+          sips -z 1024 1024 www/king.png --out "$icon_dir/AppIcon-1024.png"
+          python3 scripts/prepare_ios.py
+      - name: Build the iPhone app
+        run: |
+          set -euo pipefail
+          cd ios/App
+          pod install
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/LocalStudy.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
+          app=$(find "$RUNNER_TEMP/LocalStudy.xcarchive/Products/Applications" -name '*.app' -maxdepth 1 | head -n 1)
+          rm -rf "$RUNNER_TEMP/Payload"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$app" "$RUNNER_TEMP/Payload/"
+          (cd "$RUNNER_TEMP" && zip -r -y "$GITHUB_WORKSPACE/LocalStudy.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone
+          path: LocalStudy.ipa
+
+  publish:
+    needs: [android, ios]
+    if: always() && !cancelled() && (needs.android.result == 'success' || needs.ios.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
       - name: Point the phone release at this commit
         run: git push origin "HEAD:refs/tags/phone" --force
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: phone
-          name: Local Study for Android
-          files: LocalStudy.apk
-          make_latest: true
-          body: |
-            Download LocalStudy.apk on the phone and open it. Android can update this app in place. Studies already on the phone, and their progress, stay there. A new install starts empty until a study is imported.
+      - name: Publish Android and iPhone downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing=()
+          if [ -f dist/android/LocalStudy.apk ]; then existing+=(dist/android/LocalStudy.apk); fi
+          if [ -f dist/iphone/LocalStudy.ipa ]; then existing+=(dist/iphone/LocalStudy.ipa); fi
+          if [ "${#existing[@]}" -eq 0 ]; then
+            echo "No phone builds to publish."
+            exit 1
+          fi
+          python - <<'PY'
+          from pathlib import Path
+          Path("release-notes.txt").write_text(
+              "Android: download LocalStudy.apk and open it. Allow installation from the browser. Android can update this app in place.\n\n"
+              "iPhone: download LocalStudy.ipa and install it with Sideloadly or AltStore, using an Apple ID. Safari leaves an IPA unopened. A free Apple ID install lasts 7 days, then Sideloadly or AltStore can refresh it.\n\n"
+              "Studies already on the phone, and their progress, stay there. A new install starts empty until a study is imported.\n",
+              encoding="utf-8",
+          )
+          PY
+          if gh release view phone >/dev/null 2>&1; then
+            gh release upload phone "${existing[@]}" --clobber
+            gh release edit phone --title "Local Study" --notes-file release-notes.txt --latest
+          else
+            gh release create phone "${existing[@]}" --title "Local Study" --notes-file release-notes.txt --latest --target "${GITHUB_SHA}"
+          fi
