@@ -43,6 +43,8 @@ jobs:
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - name: Name the download
         run: cp android/app/build/outputs/apk/debug/app-debug.apk LocalStudy.apk
+      - name: Point the phone release at this commit
+        run: git push origin "HEAD:refs/tags/phone" --force
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: phone
