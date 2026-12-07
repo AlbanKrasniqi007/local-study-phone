@@ -1,4 +1,5 @@
 import { Chess } from "./vendor/chess.js";
+import { chaptersFromText } from "./study-text.js";
 import {
   BLOCK_SIZE,
   chapterOpen,
@@ -9,7 +10,6 @@ import {
   normalizeProgress,
   pendingGate,
   recordLine,
-  signatureOf,
   studyStats,
   parseTrainSpec,
   todayISO,
@@ -93,78 +93,22 @@ async function removeStudy(id) {
   });
 }
 
-function splitPgn(text) {
-  const games = [];
-  let buffer = [];
-  let sawMoves = false;
-  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    if (line.startsWith("[") && sawMoves) {
-      games.push(buffer.join("\n"));
-      buffer = [];
-      sawMoves = false;
-    }
-    buffer.push(line);
-    if (line.trim() && !line.startsWith("[")) sawMoves = true;
-  }
-  if (buffer.some((line) => line.trim())) games.push(buffer.join("\n"));
-  return games.filter((game) => game.includes("["));
-}
-
 function parseStudy(text, fallbackName) {
-  const chapters = [];
-  for (const pgn of splitPgn(text)) {
-    const chess = new Chess();
-    const loaded = chess.load_pgn(pgn, { sloppy: true });
-    if (!loaded) continue;
-    const headers = chess.header();
-    const moves = chess.history({ verbose: true }).map((move) => ({
-      from: move.from,
-      to: move.to,
-      promotion: move.promotion || "",
-      color: move.color,
-      san: move.san,
-    }));
-    const name = (headers.ChapterName || headers.Event || `Chapter ${chapters.length + 1}`).trim() || `Chapter ${chapters.length + 1}`;
-    const uci = moves.map((move) => move.from + move.to + move.promotion);
-    chapters.push({
-      name,
-      headers,
-      moves,
-      startFen: headers.FEN && headers.SetUp === "1" ? headers.FEN : START_FEN,
-      signature: signatureOf(name, uci),
-      lineId: "",
-    });
-  }
+  const parsed = chaptersFromText(text);
   return {
     id: randomId(),
     name: fallbackName.replace(/\.(pgn|txt)$/i, "") || "Study",
     pgn: text,
     progress: emptyProgress(),
-    chapters: chapters.length,
+    chapters: parsed.length,
   };
 }
 
 function bindChapters(study) {
-  const parsed = [];
-  for (const pgn of splitPgn(study.pgn)) {
-    const chess = new Chess();
-    if (!chess.load_pgn(pgn, { sloppy: true })) continue;
-    const headers = chess.header();
-    const moves = chess.history({ verbose: true }).map((move) => ({
-      from: move.from,
-      to: move.to,
-      promotion: move.promotion || "",
-      color: move.color,
-      san: move.san,
-    }));
-    const name = (headers.ChapterName || headers.Event || `Chapter ${parsed.length + 1}`).trim() || `Chapter ${parsed.length + 1}`;
-    const uci = moves.map((move) => move.from + move.to + move.promotion);
-    const signature = signatureOf(name, uci);
-    const chapter = { name, headers, moves, startFen: headers.FEN && headers.SetUp === "1" ? headers.FEN : START_FEN, signature, lineId: "" };
-    chapter.lineId = lineIdFor(study.progress, headers.ProgressId, signature);
-    parsed.push(chapter);
-  }
-  return parsed;
+  return chaptersFromText(study.pgn).map((chapter) => {
+    chapter.lineId = lineIdFor(study.progress, chapter.headers.ProgressId, chapter.signature);
+    return chapter;
+  });
 }
 
 function position(target = ply) {
