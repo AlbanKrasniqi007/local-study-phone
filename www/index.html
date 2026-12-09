@@ -160,7 +160,6 @@
   <main id="live" class="face-across" hidden>
     <button id="live-top" type="button" class="live-face" data-side="b">
       <span class="live-face-turn">
-        <span class="live-side-name">Black</span>
         <strong id="live-time-top" class="live-time"><span class="live-digits">5:00</span></strong>
         <span class="live-meta">
           <span id="live-inc-top" class="live-inc"></span>
@@ -190,7 +189,6 @@
     </div>
     <button id="live-bottom" type="button" class="live-face" data-side="w">
       <span class="live-face-turn">
-        <span class="live-side-name">White</span>
         <strong id="live-time-bottom" class="live-time"><span class="live-digits">5:00</span></strong>
         <span class="live-meta">
           <span id="live-inc-bottom" class="live-inc"></span>
@@ -206,7 +204,7 @@
           <button id="live-face-across" type="button">Across</button>
           <button id="live-face-side" type="button">Sides</button>
         </div>
-        <p class="hint">Only the time turns. Across is for the player at the far end. Sides is for a player on the left and a player on the right.</p>
+        <p class="hint">The time, increment, and moves turn together. Across is for the player at the far end. Sides is for a player on the left and a player on the right.</p>
         <p class="group-label">Time</p>
         <label>Minutes per side: <strong id="live-minutes-value">5</strong>
           <input id="live-minutes" type="range" min="1" max="60" step="1" value="5">

@@ -294,15 +294,17 @@ button.live-face.flagged {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  width: 100%;
+  width: max-content;
+  max-width: 100%;
 }
 
-.live-side-name {
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+#live.face-across #live-top .live-face-turn { transform: rotate(180deg); }
+
+#live.face-side .live-time { font-size: clamp(52px, 14vw, 80px); }
+
+#live.face-side .live-face-turn {
+  aspect-ratio: 1;
+  transform: rotate(-90deg);
 }
 
 .live-time {
@@ -317,17 +319,6 @@ button.live-face.flagged {
 
 .live-digits { display: block; }
 
-#live.face-across #live-time-top .live-digits { transform: rotate(180deg); }
-
-#live.face-side .live-time {
-  width: 2.6em;
-  height: 2.6em;
-  font-size: clamp(52px, 14vw, 80px);
-}
-
-#live.face-side .live-digits { transform: rotate(-90deg); }
-
-button.live-face.running .live-side-name,
 button.live-face.running .live-meta { color: #f0d9b5; }
 
 .live-meta {
@@ -336,6 +327,7 @@ button.live-face.running .live-meta { color: #f0d9b5; }
   color: var(--muted);
   font-size: 15px;
   font-weight: 650;
+  white-space: nowrap;
 }
 
 .live-inc:empty { display: none; }
