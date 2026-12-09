@@ -257,7 +257,20 @@ main {
   gap: 8px;
   background: var(--bg);
   padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
+
+#live,
+#live * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#live ::selection { background: transparent; }
 
 #live[hidden] { display: none; }
 
@@ -273,7 +286,9 @@ button.live-face {
   border: 1px solid var(--line);
   background: var(--panel);
   color: var(--ink);
-  padding: 12px;
+  padding: 8px;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 button.live-face.running {
@@ -293,28 +308,23 @@ button.live-face.flagged {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 4px;
   width: max-content;
-  max-width: 100%;
+  max-width: none;
 }
 
 #live.face-across #live-top .live-face-turn { transform: rotate(180deg); }
 
-#live.face-side .live-time { font-size: clamp(52px, 14vw, 80px); }
-
-#live.face-side .live-face-turn {
-  aspect-ratio: 1;
-  transform: rotate(-90deg);
-}
+#live.face-side .live-face-turn { transform: rotate(-90deg); }
 
 .live-time {
-  display: grid;
-  place-items: center;
-  font-size: clamp(64px, 22vw, 112px);
+  display: block;
+  font-size: 96px;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .live-digits { display: block; }

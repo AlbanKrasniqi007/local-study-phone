@@ -904,9 +904,31 @@ function paintLiveFace(color, faceId, timeId, movesId, incId) {
   $(timeId).querySelector(".live-digits").textContent = formatClock(ms);
   $(movesId).textContent = `${live.moves[color]} ${live.moves[color] === 1 ? "move" : "moves"}`;
   $(incId).textContent = live.clock.inc ? `+${Math.round(live.clock.inc / 1000)}` : "";
+  fitLiveFace(face);
   const name = color === "w" ? "White" : "Black";
   const moveWord = live.moves[color] === 1 ? "move" : "moves";
   face.setAttribute("aria-label", `${name}, ${formatClock(ms)}, ${live.moves[color]} ${moveWord}${running ? ", running" : ""}`);
+}
+
+function fitLiveFace(face) {
+  const turn = face.querySelector(".live-face-turn");
+  const time = face.querySelector(".live-time");
+  const meta = face.querySelector(".live-meta");
+  if (!turn || !time) return;
+  const side = $("live").classList.contains("face-side");
+  const boxW = Math.max(0, (side ? face.clientHeight : face.clientWidth) - 28);
+  const boxH = Math.max(0, (side ? face.clientWidth : face.clientHeight) - 28);
+  if (boxW < 40 || boxH < 40) return;
+  let size = Math.floor(boxH * 0.86);
+  for (let pass = 0; pass < 8; pass += 1) {
+    time.style.fontSize = `${size}px`;
+    if (meta) meta.style.fontSize = `${Math.max(16, Math.round(size * 0.14))}px`;
+    const scale = Math.min(boxW / Math.max(turn.offsetWidth, 1), boxH / Math.max(turn.offsetHeight, 1));
+    if (scale >= 0.98) break;
+    const next = Math.max(40, Math.floor(size * scale * 0.98));
+    if (next === size) break;
+    size = next;
+  }
 }
 
 function armLive() {
@@ -1671,6 +1693,7 @@ $("live-sheet-backdrop").addEventListener("click", () => { $("live-sheet").hidde
 $("live-home").addEventListener("click", showHome);
 $("live-top").addEventListener("click", () => tapLive("b"));
 $("live-bottom").addEventListener("click", () => tapLive("w"));
+$("live").addEventListener("contextmenu", (event) => event.preventDefault());
 $("live-sound").addEventListener("click", () => {
   liveSound = !liveSound;
   saveLiveSettings();
@@ -1720,7 +1743,13 @@ board.addEventListener("pointermove", onPointerMove);
 board.addEventListener("pointerup", onPointerUp);
 board.addEventListener("pointercancel", onPointerUp);
 board.addEventListener("contextmenu", (event) => event.preventDefault());
-window.addEventListener("resize", () => requestAnimationFrame(() => fitBoard()));
+window.addEventListener("resize", () => requestAnimationFrame(() => {
+  fitBoard();
+  if (screen === "live") {
+    fitLiveFace($("live-top"));
+    fitLiveFace($("live-bottom"));
+  }
+}));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") tickClock();
 });
