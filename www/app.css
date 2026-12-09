@@ -245,7 +245,7 @@ main {
   overflow: hidden;
   display: grid;
   place-items: start center;
-  margin: 4px 0;
+  margin: 4px 0 8px;
 }
 
 #live {
