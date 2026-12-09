@@ -1,12 +1,18 @@
 import { Chess } from "./vendor/chess.js";
+import { chaptersFromText } from "./study-text.js";
+import { formatClock, playedMove, shownMs, withTurn } from "./clock.js";
 import {
+  BLOCK_SIZE,
   chapterOpen,
   emptyProgress,
   gateBlockFor,
+  gateLines,
   lineIdFor,
   normalizeProgress,
+  pendingGate,
   recordLine,
-  signatureOf,
+  studyStats,
+  parseTrainSpec,
   todayISO,
   trainingPool,
   unlockText,
@@ -14,14 +20,6 @@ import {
 
 const $ = (id) => document.getElementById(id);
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-const BUNDLED = [
-  {
-    id: "bundled-vienna-gambit",
-    name: "Leela | Vienna Gambit",
-    file: "bundled/vienna-gambit.pgn",
-    progress: "bundled/vienna-gambit.progress.json",
-  },
-];
 
 let studies = [];
 let current = null;
@@ -36,6 +34,11 @@ let playTimer = 0;
 let selected = "";
 let message = "";
 let failed = false;
+let succeeded = false;
+let runMistakes = 0;
+let retryGate = null;
+let lastGateOrder = [];
+let confirmWait = null;
 let queue = [];
 let queueAt = 0;
 let gate = null;
@@ -43,6 +46,15 @@ let lastMove = null;
 let slide = null;
 let slideToken = 0;
 let drag = null;
+let studyTab = "board";
+let lastCopyHeight = -1;
+let screen = "home";
+let live = null;
+let liveMinutes = 5;
+let liveIncrement = 0;
+let liveSound = true;
+let liveFacing = "across";
+let clockTimer = null;
 
 const board = $("board");
 const ctx = board.getContext("2d");
@@ -89,78 +101,22 @@ async function removeStudy(id) {
   });
 }
 
-function splitPgn(text) {
-  const games = [];
-  let buffer = [];
-  let sawMoves = false;
-  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    if (line.startsWith("[") && sawMoves) {
-      games.push(buffer.join("\n"));
-      buffer = [];
-      sawMoves = false;
-    }
-    buffer.push(line);
-    if (line.trim() && !line.startsWith("[")) sawMoves = true;
-  }
-  if (buffer.some((line) => line.trim())) games.push(buffer.join("\n"));
-  return games.filter((game) => game.includes("["));
-}
-
 function parseStudy(text, fallbackName) {
-  const chapters = [];
-  for (const pgn of splitPgn(text)) {
-    const chess = new Chess();
-    const loaded = chess.load_pgn(pgn, { sloppy: true });
-    if (!loaded) continue;
-    const headers = chess.header();
-    const moves = chess.history({ verbose: true }).map((move) => ({
-      from: move.from,
-      to: move.to,
-      promotion: move.promotion || "",
-      color: move.color,
-      san: move.san,
-    }));
-    const name = (headers.ChapterName || headers.Event || `Chapter ${chapters.length + 1}`).trim() || `Chapter ${chapters.length + 1}`;
-    const uci = moves.map((move) => move.from + move.to + move.promotion);
-    chapters.push({
-      name,
-      headers,
-      moves,
-      startFen: headers.FEN && headers.SetUp === "1" ? headers.FEN : START_FEN,
-      signature: signatureOf(name, uci),
-      lineId: "",
-    });
-  }
+  const parsed = chaptersFromText(text);
   return {
     id: randomId(),
     name: fallbackName.replace(/\.(pgn|txt)$/i, "") || "Study",
     pgn: text,
     progress: emptyProgress(),
-    chapters: chapters.length,
+    chapters: parsed.length,
   };
 }
 
 function bindChapters(study) {
-  const parsed = [];
-  for (const pgn of splitPgn(study.pgn)) {
-    const chess = new Chess();
-    if (!chess.load_pgn(pgn, { sloppy: true })) continue;
-    const headers = chess.header();
-    const moves = chess.history({ verbose: true }).map((move) => ({
-      from: move.from,
-      to: move.to,
-      promotion: move.promotion || "",
-      color: move.color,
-      san: move.san,
-    }));
-    const name = (headers.ChapterName || headers.Event || `Chapter ${parsed.length + 1}`).trim() || `Chapter ${parsed.length + 1}`;
-    const uci = moves.map((move) => move.from + move.to + move.promotion);
-    const signature = signatureOf(name, uci);
-    const chapter = { name, headers, moves, startFen: headers.FEN && headers.SetUp === "1" ? headers.FEN : START_FEN, signature, lineId: "" };
-    chapter.lineId = lineIdFor(study.progress, headers.ProgressId, signature);
-    parsed.push(chapter);
-  }
-  return parsed;
+  return chaptersFromText(study.pgn).map((chapter) => {
+    chapter.lineId = lineIdFor(study.progress, chapter.headers.ProgressId, chapter.signature);
+    return chapter;
+  });
 }
 
 function position(target = ply) {
@@ -178,7 +134,8 @@ function diagramStudy() {
 }
 
 function activeSide() {
-  if (current && (current.side === "white" || current.side === "black" || current.side === "auto")) return current.side;
+  const saved = current && (current.side || (current.progress && current.progress.side));
+  if (saved === "white" || saved === "black" || saved === "auto") return saved;
   return diagramStudy() ? "auto" : "white";
 }
 
@@ -200,6 +157,7 @@ function setSide(side) {
   if (!current) return;
   const before = trainee();
   current.side = side;
+  current.progress.side = side;
   saveCurrent();
   if ((mode === "preview" || mode === "train") && trainee() !== before) {
     restartChapter();
@@ -207,7 +165,7 @@ function setSide(side) {
   }
   if (side === "white") message = "Every chapter is played from White.";
   else if (side === "black") message = "Every chapter is played from Black.";
-  else message = "Each chapter keeps its own color.";
+  else message = "Automatic. Each chapter uses its own color.";
   render();
 }
 
@@ -215,28 +173,60 @@ function closeSheet() {
   $("sheet").hidden = true;
 }
 
+function showStudyTab(tab) {
+  studyTab = tab;
+  for (const name of ["board", "stats"]) {
+    const pane = $(`pane-${name}`);
+    const button = $(`tab-${name}`);
+    if (pane) pane.hidden = name !== tab;
+    if (button) {
+      button.classList.toggle("tab-on", name === tab);
+      button.setAttribute("aria-selected", name === tab ? "true" : "false");
+    }
+  }
+  if (tab === "board") requestAnimationFrame(() => fitBoard());
+}
+
 function showHome() {
   stopPlay();
+  holdLive();
   closeSheet();
   drag = null;
   current = null;
+  screen = "home";
   $("home").hidden = false;
   $("study").hidden = true;
+  $("live").hidden = true;
+  $("app-header").hidden = false;
   $("back").hidden = true;
+  $("menu").hidden = true;
   $("title").textContent = "Local Study";
   const list = $("study-list");
   list.innerHTML = "";
   if (!studies.length) {
-    list.innerHTML = "<li><p class='hint'>No studies on this phone yet.</p></li>";
+    list.innerHTML = "<li><p class='empty-studies'>No studies on this phone yet.</p></li>";
     return;
   }
   for (const study of studies) {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = `${study.name} · ${study.chapters || "?"} chapters`;
+    button.className = "study-card";
+    const name = document.createElement("strong");
+    name.textContent = study.name;
+    const meta = document.createElement("span");
+    const count = study.chapters || 0;
+    meta.textContent = `${count} ${count === 1 ? "chapter" : "chapters"}`;
+    button.append(name, meta);
     button.addEventListener("click", () => openStudy(study.id));
-    item.append(button);
+    const exp = document.createElement("button");
+    exp.type = "button";
+    exp.className = "export-mini";
+    exp.textContent = "Export";
+    exp.setAttribute("aria-label", `Export progress for ${study.name}`);
+    exp.addEventListener("click", () => exportStudyProgress(study));
+    item.className = "study-row";
+    item.append(button, exp);
     list.append(item);
   }
 }
@@ -245,20 +235,31 @@ function openStudy(id) {
   current = studies.find((study) => study.id === id);
   if (!current) return;
   current.progress = normalizeProgress(current.progress);
+  if (!current.side && current.progress.side) current.side = current.progress.side;
   chapters = bindChapters(current);
   index = 0;
   ply = 0;
   failed = false;
+  succeeded = false;
+  runMistakes = 0;
+  retryGate = null;
   queue = [];
   gate = null;
   mode = "watch";
   message = chapters.length ? "Watch plays the moves. Preview is how a chapter unlocks." : "This file has no chapters.";
+  screen = "study";
   $("home").hidden = true;
   $("study").hidden = false;
+  $("live").hidden = true;
   $("back").hidden = false;
+  $("back").setAttribute("aria-label", "Studies");
+  $("menu").hidden = false;
+  $("app-header").hidden = false;
   $("title").textContent = current.name;
+  showStudyTab("board");
   $("scope").value = current.progress.training.scope;
-  $("scope-count").value = String(current.progress.training.count);
+  $("scope-count").value = trainFieldValue(current.progress.training);
+  refreshTrainReady();
   fitBoard();
   render();
 }
@@ -278,32 +279,82 @@ function render(options) {
 
 function paintStudy() {
   $("status").textContent = message;
-  const learning = mode === "preview" || mode === "train" || gate;
-  $("reps").textContent = learning && chapters[index] ? unlockText(current.progress, chapters, index) : "";
-  const analyzing = !learning;
-  for (const id of ["to-start", "backward", "forward", "to-end", "play", "play-all"]) $(id).disabled = !analyzing;
+  const testing = gate !== null;
+  const hideName = testing || mode === "train";
+  $("chapter-label").hidden = hideName;
+  $("chapter-label").textContent = hideName || !chapters[index] ? "" : `${index + 1}. ${chapters[index].name}`;
+  const learning = mode === "preview" || mode === "train" || mode === "test" || gate !== null;
+  if (gate !== null && queue.length) {
+    $("reps").textContent = `Test ${queueAt + 1} of ${queue.length}. A perfect score opens the next chapter.`;
+  } else {
+    $("reps").textContent = learning && chapters[index] ? unlockText(current.progress, chapters, index) : "";
+  }
+  const stats = studyStats(current.progress, chapters, todayISO());
+  $("stat-streak").textContent = String(stats.streak);
+  $("stat-streak-note").textContent = stats.streakNote;
+  $("stat-today").textContent = String(stats.todayValue);
+  $("stat-today-note").textContent = stats.todayNote;
+  $("stat-learned").textContent = String(stats.learned);
+  $("stat-learned-note").textContent = stats.learnedNote;
+  $("stat-left").textContent = String(stats.left);
+  $("stat-left-note").textContent = stats.leftNote;
+  $("scope").disabled = testing;
+  $("scope-count").disabled = testing;
+  $("apply-train").disabled = testing;
+  const bar = $("board-bar");
+  const hideBar = mode !== "watch" || gate !== null;
+  const wasHidden = bar.hidden;
+  bar.hidden = hideBar;
+  const chapterScroll = $("chapter-scroll");
+  const hideList = mode === "train" || mode === "test" || gate !== null;
+  const listWasHidden = chapterScroll ? chapterScroll.hidden : false;
+  if (chapterScroll) chapterScroll.hidden = hideList;
+  const copy = document.querySelector(".board-copy");
+  const copyHeight = copy ? copy.offsetHeight : 0;
+  const verdictWasHidden = $("verdict").hidden;
+  if (studyTab === "board" && (wasHidden !== hideBar || copyHeight !== lastCopyHeight || listWasHidden !== hideList || verdictWasHidden !== (!failed && !succeeded))) {
+    lastCopyHeight = copyHeight;
+    requestAnimationFrame(() => fitBoard());
+  }
   $("play").classList.toggle("is-playing", playing && !playAll);
   $("play-all").classList.toggle("is-playing", playing && playAll);
   $("play").setAttribute("aria-label", playing && !playAll ? "Pause" : "Play");
   $("play-all").setAttribute("aria-label", playing && playAll ? "Pause" : "Play all");
-  $("mode-watch").classList.toggle("mode-on", mode === "watch" && !gate);
+  $("mode-watch").classList.toggle("mode-on", mode === "watch" && gate === null);
   $("mode-preview").classList.toggle("mode-on", mode === "preview");
-  $("mode-train").classList.toggle("mode-on", mode === "train" || Boolean(gate));
-  $("speed").textContent = speed === "fast" ? "Fast" : "Slow";
+  $("mode-train").classList.toggle("mode-on", mode === "train" && gate === null);
+  const testDue = pendingGate(current.progress, chapters) !== null;
+  $("mode-test").classList.toggle("mode-on", mode === "test" || gate !== null);
+  $("mode-test").classList.toggle("needs-test", testDue);
+  $("mode-test").setAttribute("aria-label", testDue ? "Test, required to open the next chapters" : "Test");
+  $("speed-slow").classList.toggle("mode-on", speed === "slow");
+  $("speed-fast").classList.toggle("mode-on", speed === "fast");
   $("side-white").classList.toggle("mode-on", activeSide() === "white");
   $("side-black").classList.toggle("mode-on", activeSide() === "black");
   $("side-auto").classList.toggle("mode-on", activeSide() === "auto");
   const verdict = $("verdict");
-  verdict.hidden = !failed;
+  verdict.hidden = !failed && !succeeded;
   verdict.innerHTML = "";
-  if (failed) {
+  if (failed || succeeded) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = "Try again";
-    button.addEventListener("click", () => restartChapter());
+    button.textContent = "Repeat";
+    button.classList.toggle("good", succeeded);
+    button.addEventListener("click", () => {
+      if (retryGate !== null) {
+        const block = retryGate;
+        retryGate = null;
+        startGate(block);
+        return;
+      }
+      restartChapter();
+    });
     verdict.append(button);
   }
   const list = $("chapters");
+  const scroller = $("chapter-scroll");
+  const savedScroll = scroller ? scroller.scrollTop : 0;
+  const previousIndex = list.dataset.index;
   list.innerHTML = "";
   chapters.forEach((chapter, chapterIndex) => {
     const item = document.createElement("li");
@@ -311,22 +362,44 @@ function paintStudy() {
     button.type = "button";
     const open = chapterOpen(current.progress, chapters, chapterIndex);
     const reps = current.progress.lines[chapter.lineId]?.perfect || 0;
-    const label = `${chapterIndex + 1}. ${chapter.name}`;
-    button.replaceChildren();
+    const name = document.createElement("span");
+    name.className = "chapter-name";
+    const conceal = (gate !== null || mode === "train") && chapterIndex === index;
+    const title = conceal ? `${chapterIndex + 1}.` : `${chapterIndex + 1}. ${chapter.name}`;
     if (!open) {
       const icon = document.createElement("span");
       icon.className = "lock";
-      icon.textContent = "🔒";
-      button.append(icon, document.createTextNode(` ${label}`));
+      icon.textContent = "🔒 ";
+      name.append(icon, document.createTextNode(title));
     } else {
-      button.textContent = reps > 0 && reps < 10 ? `${label}    ${reps}/10` : label;
+      name.textContent = title;
     }
+    button.replaceChildren(name);
     button.classList.toggle("current", chapterIndex === index);
     button.classList.toggle("locked", !open);
+    if (open) {
+      const pill = document.createElement("span");
+      pill.className = reps >= 10 ? "pill done" : "pill";
+      pill.textContent = reps >= 10 ? "Unlocked" : `${reps}/10`;
+      button.append(pill);
+    }
     button.addEventListener("click", () => chooseChapter(chapterIndex));
     item.append(button);
     list.append(item);
   });
+  list.dataset.index = String(index);
+  if (scroller) {
+    scroller.scrollTop = savedScroll;
+    if (previousIndex !== String(index)) {
+      const currentButton = list.querySelector("button.current");
+      if (currentButton) {
+        const box = scroller.getBoundingClientRect();
+        const row = currentButton.getBoundingClientRect();
+        if (row.top < box.top) scroller.scrollTop -= box.top - row.top + 8;
+        else if (row.bottom > box.bottom) scroller.scrollTop += row.bottom - box.bottom + 8;
+      }
+    }
+  }
 }
 
 function drawBoard() {
@@ -513,7 +586,7 @@ function boardPoint(event) {
 function onPointerDown(event) {
   if (event.button !== 0 && event.pointerType === "mouse") return;
   const square = squareAt(event);
-  const chess = square && chapters.length && !playing && !slide && chapterOpen(current.progress, chapters, index) ? position() : null;
+  const chess = square && chapters.length && !playing && !slide && current && chapterOpen(current.progress, chapters, index) ? position() : null;
   const piece = chess && chess.get(square);
   const turn = chess && chess.turn();
   if (!piece || piece.color !== turn || turn !== trainee()) {
@@ -569,7 +642,7 @@ function onPointerUp(event) {
 }
 
 function onBoardTap(event) {
-  if (!chapters.length || playing || slide || !chapterOpen(current.progress, chapters, index)) return;
+  if (!chapters.length || playing || slide || !current || !chapterOpen(current.progress, chapters, index)) return;
   const square = squareAt(event);
   if (!square) return;
   const chess = position();
@@ -585,6 +658,23 @@ function onBoardTap(event) {
   }
 }
 
+function castleLanding(chess, from, to) {
+  const moves = chess.moves({ square: from, verbose: true });
+  if (moves.some((move) => move.to === to)) return to;
+  const piece = chess.get(from);
+  const occupier = chess.get(to);
+  if (!piece || piece.type !== "k" || !occupier || occupier.type !== "r" || occupier.color !== piece.color) return to;
+  const castle = moves.find((move) => {
+    const flags = move.flags || "";
+    const kingside = flags.includes("k");
+    const queenside = flags.includes("q");
+    if (!kingside && !queenside) return false;
+    const file = move.to.charCodeAt(0) + (kingside ? 1 : -2);
+    return `${String.fromCharCode(file)}${move.to[1]}` === to;
+  });
+  return castle ? castle.to : to;
+}
+
 function tryMove(from, to, dragged) {
   const chapter = chapters[index];
   const expected = chapter.moves[ply];
@@ -593,7 +683,8 @@ function tryMove(from, to, dragged) {
     selected = "";
     return;
   }
-  const choices = chess.moves({ square: from, verbose: true }).filter((move) => move.to === to);
+  const landing = castleLanding(chess, from, to);
+  const choices = chess.moves({ square: from, verbose: true }).filter((move) => move.to === landing);
   if (!choices.length) {
     selected = "";
     render();
@@ -601,7 +692,7 @@ function tryMove(from, to, dragged) {
   }
   const finish = (promotion) => {
     const match = choices.find((move) => (move.promotion || "") === promotion);
-    const uci = from + to + (promotion || "");
+    const uci = from + landing + (promotion || "");
     const expectedUci = expected.from + expected.to + expected.promotion;
     selected = "";
     if (!match || uci !== expectedUci) {
@@ -611,15 +702,29 @@ function tryMove(from, to, dragged) {
         render();
         return;
       }
+      if (gate !== null) {
+        const opened = (gate + 1) * BLOCK_SIZE + 1;
+        retryGate = gate;
+        gate = null;
+        queue = [];
+        queueAt = 0;
+        failed = true;
+        succeeded = false;
+        runMistakes = 0;
+        message = `A mistake ended the test. A perfect score is required before chapter ${opened} opens.`;
+        render();
+        return;
+      }
+      runMistakes += 1;
       failed = true;
-      message = "Not the move in this line. Try again starts this chapter from the beginning.";
+      succeeded = false;
+      message = "Not the move in this line. This run does not count unless you start again with no mistakes.";
       render();
       return;
     }
     const startPly = ply;
     ply += 1;
-    lastMove = { from, to };
-    failed = false;
+    lastMove = { from, to: landing };
     playOpponent();
     const sameChapter = chapters[index] === chapter;
     if (ply >= chapter.moves.length && sameChapter) {
@@ -628,7 +733,7 @@ function tryMove(from, to, dragged) {
     }
     const stillHere = chapters[index] === chapter && ply >= startPly;
     if (!stillHere) return;
-    if (ply < chapter.moves.length) message = "Your move.";
+    if (ply < chapter.moves.length && runMistakes === 0) message = "Your move.";
     render({ animateFrom: dragged ? startPly + 1 : startPly });
   };
   if (choices.some((move) => move.promotion)) {
@@ -639,6 +744,255 @@ function tryMove(from, to, dragged) {
   finish("");
 }
 
+function loadLiveSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("local-study-live-clock") || "");
+    if (!saved || typeof saved !== "object") return;
+    const minutes = Math.round(Number(saved.minutes));
+    const increment = Math.round(Number(saved.increment));
+    if (minutes >= 1 && minutes <= 60) liveMinutes = minutes;
+    if (increment >= 0 && increment <= 30) liveIncrement = increment;
+    liveSound = saved.sound !== false;
+    if (saved.facing === "side" || saved.facing === "across") liveFacing = saved.facing;
+  } catch {
+    /* keep the defaults */
+  }
+}
+
+function saveLiveSettings() {
+  try {
+    localStorage.setItem("local-study-live-clock", JSON.stringify({
+      minutes: liveMinutes,
+      increment: liveIncrement,
+      sound: liveSound,
+      facing: liveFacing,
+    }));
+  } catch {
+    /* the choice still applies for this session */
+  }
+}
+
+function resetLive() {
+  stopClockTimer();
+  live = {
+    clock: {
+      w: liveMinutes * 60_000,
+      b: liveMinutes * 60_000,
+      inc: liveIncrement * 1_000,
+      turn: null,
+      stamp: performance.now(),
+    },
+    moves: { w: 0, b: 0 },
+    started: false,
+    paused: false,
+    result: "",
+    side: "w",
+  };
+  if (screen === "live") paintLive();
+}
+
+function showLive() {
+  stopPlay();
+  closeSheet();
+  drag = null;
+  screen = "live";
+  if (!live) resetLive();
+  $("home").hidden = true;
+  $("study").hidden = true;
+  $("live").hidden = false;
+  $("app-header").hidden = true;
+  $("live-sheet").hidden = true;
+  paintLive();
+}
+
+function holdLive() {
+  if (!live || !live.clock || !live.clock.turn || live.result) return;
+  live.side = live.clock.turn;
+  live.paused = true;
+  live.clock = withTurn(live.clock, null, performance.now());
+  stopClockTimer();
+}
+
+function toggleLive() {
+  if (!live || live.result) return;
+  if (live.clock.turn) {
+    holdLive();
+    paintLive();
+    return;
+  }
+  live.paused = false;
+  live.started = true;
+  live.clock = withTurn(live.clock, live.side || "w", performance.now());
+  paintLive();
+}
+
+function tapLive(color) {
+  if (!live || live.result || !live.clock) return;
+  if (!live.clock.turn) {
+    live.paused = false;
+    live.started = true;
+    live.clock = withTurn(live.clock, live.side || "w", performance.now());
+    paintLive();
+    return;
+  }
+  if (live.clock.turn !== color) return;
+  const played = playedMove(live.clock, color, performance.now());
+  live.clock = played.clock;
+  if (played.expired) {
+    live.result = color;
+    live.paused = false;
+    liveClick(true);
+    paintLive();
+    return;
+  }
+  live.moves[color] += 1;
+  live.side = played.clock.turn;
+  liveClick(false);
+  paintLive();
+}
+
+function setLiveFacing(facing) {
+  liveFacing = facing === "side" ? "side" : "across";
+  saveLiveSettings();
+  if (screen === "live") paintLive();
+}
+
+function openLiveSettings() {
+  holdLive();
+  $("live-minutes").value = String(liveMinutes);
+  $("live-increment").value = String(liveIncrement);
+  $("live-minutes-value").textContent = String(liveMinutes);
+  $("live-increment-value").textContent = String(liveIncrement);
+  $("live-sheet").hidden = false;
+  paintLive();
+}
+
+function applyLiveSettings() {
+  const minutes = Math.round(Number($("live-minutes").value));
+  const increment = Math.round(Number($("live-increment").value));
+  const changed = minutes !== liveMinutes || increment !== liveIncrement;
+  if (minutes >= 1 && minutes <= 60) liveMinutes = minutes;
+  if (increment >= 0 && increment <= 30) liveIncrement = increment;
+  saveLiveSettings();
+  $("live-sheet").hidden = true;
+  if (changed || !live.started) resetLive();
+  else paintLive();
+}
+
+function paintLive() {
+  if (!live) return;
+  $("live").classList.toggle("face-side", liveFacing === "side");
+  $("live").classList.toggle("face-across", liveFacing !== "side");
+  $("live-facing").setAttribute("aria-label", liveFacing === "side" ? "Times face the sides" : "Far time is turned around");
+  $("live-face-across").classList.toggle("mode-on", liveFacing !== "side");
+  $("live-face-side").classList.toggle("mode-on", liveFacing === "side");
+  paintLiveFace("b", "live-top", "live-time-top", "live-moves-top", "live-inc-top");
+  paintLiveFace("w", "live-bottom", "live-time-bottom", "live-moves-bottom", "live-inc-bottom");
+  $("live-play").classList.toggle("is-running", Boolean(live.clock.turn));
+  $("live-play").setAttribute("aria-label", live.clock.turn ? "Pause" : "Play");
+  $("live-sound").classList.toggle("is-muted", !liveSound);
+  $("live-sound").setAttribute("aria-pressed", liveSound ? "true" : "false");
+  $("live-sound").setAttribute("aria-label", liveSound ? "Sound on" : "Sound off");
+  armLive();
+}
+
+function paintLiveFace(color, faceId, timeId, movesId, incId) {
+  const face = $(faceId);
+  const ms = shownMs(live.clock, color, performance.now());
+  const running = live.clock.turn === color;
+  face.classList.toggle("running", running && !live.result);
+  face.classList.toggle("flagged", live.result === color);
+  $(timeId).querySelector(".live-digits").textContent = formatClock(ms);
+  $(movesId).textContent = `${live.moves[color]} ${live.moves[color] === 1 ? "move" : "moves"}`;
+  $(incId).textContent = live.clock.inc ? `+${Math.round(live.clock.inc / 1000)}` : "";
+  const name = color === "w" ? "White" : "Black";
+  const moveWord = live.moves[color] === 1 ? "move" : "moves";
+  face.setAttribute("aria-label", `${name}, ${formatClock(ms)}, ${live.moves[color]} ${moveWord}${running ? ", running" : ""}`);
+}
+
+function armLive() {
+  if (screen !== "live" || !live || live.result || !live.clock || !live.clock.turn) {
+    stopClockTimer();
+    return;
+  }
+  if (shownMs(live.clock, live.clock.turn, performance.now()) <= 0) {
+    flagLive();
+    return;
+  }
+  startClockTimer();
+}
+
+function flagLive() {
+  if (!live || live.result || !live.clock || !live.clock.turn) return;
+  const color = live.clock.turn;
+  live.clock = { ...withTurn(live.clock, null, performance.now()), [color]: 0 };
+  live.result = color;
+  live.paused = false;
+  liveClick(true);
+  paintLive();
+}
+
+function clickContext() {
+  const context = liveClick.context || new AudioContext();
+  liveClick.context = context;
+  if (context.state === "suspended") context.resume();
+  return context;
+}
+
+function loadClick() {
+  if (liveClick.buffer || liveClick.loading) return;
+  liveClick.loading = true;
+  const context = clickContext();
+  fetch("clock-click.wav")
+    .then((response) => response.arrayBuffer())
+    .then((bytes) => context.decodeAudioData(bytes))
+    .then((buffer) => { liveClick.buffer = buffer; })
+    .catch(() => { liveClick.loading = false; });
+}
+
+function liveClick(flag) {
+  if (!liveSound) return;
+  loadClick();
+  const play = () => {
+    const buffer = liveClick.buffer;
+    if (!buffer) return;
+    const context = clickContext();
+    const source = context.createBufferSource();
+    const level = context.createGain();
+    source.buffer = buffer;
+    level.gain.value = 0.9;
+    source.connect(level).connect(context.destination);
+    source.start();
+  };
+  play();
+  if (flag) window.setTimeout(play, 130);
+}
+
+function startClockTimer() {
+  if (clockTimer !== null) return;
+  clockTimer = window.setInterval(tickClock, 100);
+}
+
+function stopClockTimer() {
+  if (clockTimer === null) return;
+  window.clearInterval(clockTimer);
+  clockTimer = null;
+}
+
+function tickClock() {
+  if (screen !== "live" || !live || !live.clock || !live.clock.turn) {
+    stopClockTimer();
+    return;
+  }
+  if (shownMs(live.clock, live.clock.turn, performance.now()) <= 0) {
+    flagLive();
+    return;
+  }
+  paintLiveFace(live.clock.turn, live.clock.turn === "w" ? "live-bottom" : "live-top", live.clock.turn === "w" ? "live-time-bottom" : "live-time-top", live.clock.turn === "w" ? "live-moves-bottom" : "live-moves-top", live.clock.turn === "w" ? "live-inc-bottom" : "live-inc-top");
+}
+
+loadLiveSettings();
+
 function playOpponent() {
   const chapter = chapters[index];
   while (ply < chapter.moves.length && chapter.moves[ply].color !== trainee()) {
@@ -648,15 +1002,18 @@ function playOpponent() {
   }
 }
 
-function restartChapter() {
+function restartChapter(options) {
+  const keepMessage = options && options.keepMessage;
   stopPlay();
   ply = 0;
   failed = false;
+  succeeded = false;
+  runMistakes = 0;
   selected = "";
   lastMove = null;
-  message = trainee() === "b" ? "Your move as Black." : "Your move as White.";
+  if (!keepMessage) message = trainee() === "b" ? "Your move as Black." : "Your move as White.";
   playOpponent();
-  if (ply >= chapters[index].moves.length) message = "This chapter has no moves for you.";
+  if (!keepMessage && ply >= chapters[index].moves.length) message = "This chapter has no moves for you.";
   render(ply > 0 && ply <= 2 ? { animateFrom: 0 } : undefined);
 }
 
@@ -667,32 +1024,52 @@ function finishLine() {
     queueAt += 1;
     if (queueAt >= queue.length) {
       if (!current.progress.gates.includes(gate)) current.progress.gates.push(gate);
-      const opened = (gate + 1) * 10 + 1;
+      const opened = (gate + 1) * BLOCK_SIZE + 1;
       message = `Perfect test. Chapter ${opened} is open.`;
       gate = null;
       queue = [];
+      retryGate = null;
+      mode = "watch";
+      succeeded = false;
+      failed = false;
+      runMistakes = 0;
       saveCurrent();
       return;
     }
-    index = queue[queueAt];
+    index = chapters.indexOf(queue[queueAt]);
     message = `Correct. ${queueAt} of ${queue.length}.`;
-    restartChapter();
+    restartChapter({ keepMessage: true });
     return;
   }
-  message = recordLine(current.progress, chapter, "clean", today, mode === "preview");
+  if (mode === "preview" && runMistakes > 0) {
+    recordLine(current.progress, chapter, "shaky", today, false);
+    message = "This preview had a mistake, so it does not count. Try again from the start.";
+    succeeded = false;
+    failed = true;
+  } else {
+    message = recordLine(current.progress, chapter, "clean", today, mode === "preview");
+    if (mode === "preview") {
+      succeeded = true;
+      failed = false;
+    }
+  }
   saveCurrent();
+  if (mode === "preview") return;
   if (mode === "train" && queue.length) {
     queueAt += 1;
+    failed = false;
+    succeeded = false;
     if (queueAt < queue.length) {
       index = chapters.indexOf(queue[queueAt]);
       message = `${message} Next line.`;
-      restartChapter();
+      restartChapter({ keepMessage: true });
     }
   }
 }
 
 function chooseChapter(chapterIndex) {
   stopPlay();
+  showStudyTab("board");
   if (!chapterOpen(current.progress, chapters, chapterIndex)) {
     const block = gateBlockFor(current.progress, chapters, chapterIndex);
     if (block !== null) {
@@ -705,6 +1082,9 @@ function chooseChapter(chapterIndex) {
   }
   index = chapterIndex;
   failed = false;
+  succeeded = false;
+  runMistakes = 0;
+  retryGate = null;
   if (mode === "watch") {
     ply = 0;
     lastMove = null;
@@ -715,20 +1095,150 @@ function chooseChapter(chapterIndex) {
   restartChapter();
 }
 
+function shuffleLines(lines) {
+  const order = lines.slice();
+  for (let slot = order.length - 1; slot > 0; slot -= 1) {
+    const swap = Math.floor(Math.random() * (slot + 1));
+    [order[slot], order[swap]] = [order[swap], order[slot]];
+  }
+  return order;
+}
+
+function sameOrder(left, right) {
+  return left.length === right.length && left.every((line, index) => line === right[index]);
+}
+
 function startGate(block) {
+  const lines = gateLines(current.progress, chapters, block);
+  if (!lines.length) {
+    message = "Learn these chapters before the test.";
+    render();
+    return;
+  }
+  let order = shuffleLines(lines);
+  if (lines.length > 1 && sameOrder(order, lastGateOrder)) order.push(order.shift());
+  lastGateOrder = order.slice();
   gate = block;
-  queue = chapters.slice(block * 10, block * 10 + 10);
+  queue = order;
   queueAt = 0;
-  mode = "train";
-  index = block * 10;
-  message = `Test chapters ${block * 10 + 1}–${block * 10 + 10}. A perfect score opens the next chapter.`;
-  restartChapter();
+  retryGate = null;
+  mode = "test";
+  index = chapters.indexOf(queue[0]);
+  const noun = queue.length === 1 ? "chapter" : "chapters";
+  message = `Test of all ${queue.length} ${noun} learned so far. A perfect score opens the next chapter.`;
+  restartChapter({ keepMessage: true });
+}
+
+function trainFieldValue(training) {
+  if (training.from && training.to) return `${training.from}-${training.to}`;
+  return String(training.count || 10);
+}
+
+let toastTimer = 0;
+
+function showToast(text) {
+  const toast = $("toast");
+  toast.textContent = text;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 2800);
+}
+
+function trainingVerdict() {
+  const spec = parseTrainSpec($("scope-count").value);
+  const scope = $("scope").value;
+  if (spec.from > 0 && spec.to >= spec.from) {
+    const span = rangeChapterState(spec.from, spec.to);
+    if (!span.present) return { ok: false, spec, message: `This study has no chapters ${spec.from}–${spec.to}.` };
+    if (span.locked) {
+      const noun = span.locked === 1 ? "chapter is" : "chapters are";
+      return { ok: false, spec, message: `${span.locked} ${noun} still locked in ${spec.from}–${spec.to}.` };
+    }
+    const noun = span.present === 1 ? "line" : "lines";
+    return { ok: true, spec, message: `Ready. Chapters ${spec.from}–${spec.to}, ${span.present} ${noun}.` };
+  }
+  const draft = {
+    ...current.progress,
+    training: { scope, count: spec.count, from: 0, to: 0 },
+  };
+  const pool = trainingPool(draft, chapters, todayISO(), true);
+  if (!pool.length) {
+    const message = scope === "learned"
+      ? "No learned chapters are ready to train."
+      : "No open chapters match that choice.";
+    return { ok: false, spec, message };
+  }
+  if (scope === "count" && pool.length < spec.count) {
+    const noun = pool.length === 1 ? "chapter is" : "chapters are";
+    return { ok: false, spec, message: `Only ${pool.length} ${noun} open.` };
+  }
+  const noun = pool.length === 1 ? "line" : "lines";
+  return { ok: true, spec, message: `Ready. ${pool.length} ${noun}.` };
+}
+
+function markTrainReady(text) {
+  const ready = $("train-ready");
+  ready.hidden = !text;
+  ready.textContent = text || "";
+  $("apply-train").classList.toggle("applied", Boolean(text));
+}
+
+function refreshTrainReady() {
+  if (!current) return;
+  const verdict = trainingVerdict();
+  const saved = current.progress.training;
+  const spec = verdict.spec;
+  const sameRange = saved.from === spec.from && saved.to === spec.to;
+  const sameCount = spec.from || saved.count === spec.count;
+  if (verdict.ok && saved.scope === $("scope").value && sameRange && sameCount) markTrainReady(verdict.message);
+  else markTrainReady("");
+}
+
+function applyTraining() {
+  if (!current) return;
+  const verdict = trainingVerdict();
+  if (!verdict.ok) {
+    markTrainReady("");
+    showToast(verdict.message);
+    return;
+  }
+  const spec = verdict.spec;
+  current.progress.training.scope = $("scope").value;
+  current.progress.training.from = spec.from;
+  current.progress.training.to = spec.to;
+  current.progress.training.count = spec.count;
+  $("scope-count").value = trainFieldValue(current.progress.training);
+  saveCurrent();
+  markTrainReady(verdict.message);
+}
+
+function rangeChapterState(from, to) {
+  let present = 0;
+  let locked = 0;
+  for (let index = from - 1; index < to && index < chapters.length; index += 1) {
+    if (index < 0 || !chapters[index].moves.length) continue;
+    present += 1;
+    if (!chapterOpen(current.progress, chapters, index)) locked += 1;
+  }
+  return { present, locked };
 }
 
 function startTraining() {
+  const train = current.progress.training;
+  const ranged = train.from > 0 && train.to >= train.from;
   const pool = trainingPool(current.progress, chapters, todayISO());
+  const span = ranged ? rangeChapterState(train.from, train.to) : { present: 0, locked: 0 };
   if (!pool.length) {
-    message = "Nothing to train with these settings. Choose Every line, or preview a chapter until it is learned.";
+    mode = "watch";
+    if (ranged && span.present && span.locked === span.present) {
+      message = `Chapters ${train.from}–${train.to} are locked. Preview the earlier chapters to open them.`;
+    } else if (ranged) {
+      message = `Chapters ${train.from}–${train.to} have no open lines to train.`;
+    } else {
+      message = "Nothing to train with these settings. Choose Every line, or preview a chapter until it is learned.";
+    }
     render();
     return;
   }
@@ -741,18 +1251,40 @@ function startTraining() {
   gate = null;
   mode = "train";
   index = chapters.indexOf(queue[0]);
-  message = `Training. ${queue.length} ${queue.length === 1 ? "line" : "lines"}.`;
-  restartChapter();
+  const noun = queue.length === 1 ? "line" : "lines";
+  if (ranged && span.locked) {
+    const held = span.locked === 1 ? "1 chapter is" : `${span.locked} chapters are`;
+    message = `Training the open chapters in ${train.from}–${train.to}. ${held} still locked.`;
+  } else if (ranged) {
+    message = `Training chapters ${train.from}–${train.to}. ${queue.length} ${noun}, random order.`;
+  } else {
+    message = `Training. ${queue.length} ${noun}.`;
+  }
+  restartChapter({ keepMessage: true });
 }
 
 function setMode(next) {
   stopPlay();
   gate = null;
   queue = [];
+  retryGate = null;
   mode = next;
   failed = false;
+  succeeded = false;
+  runMistakes = 0;
   if (next === "train") {
     startTraining();
+    return;
+  }
+  if (next === "test") {
+    const block = pendingGate(current.progress, chapters);
+    if (block === null) {
+      mode = "watch";
+      message = "The test opens after every 10 chapters are learned. It includes every chapter learned so far, and it cannot be changed.";
+      render();
+      return;
+    }
+    startGate(block);
     return;
   }
   if (next === "preview") {
@@ -853,30 +1385,6 @@ async function saveCurrent() {
   await writeStudy(current);
 }
 
-function studyTitle(study) {
-  const match = String(study.pgn || "").match(/\[StudyName "([^"]+)"\]/);
-  return match ? match[1] : study.name;
-}
-
-async function seedBundled() {
-  for (const item of BUNDLED) {
-    if (studies.some((study) => study.id === item.id || studyTitle(study) === item.name)) continue;
-    const response = await fetch(item.file);
-    if (!response.ok) continue;
-    const study = parseStudy(await response.text(), item.name);
-    study.id = item.id;
-    study.name = item.name;
-    if (item.progress) {
-      const progress = await fetch(item.progress);
-      if (progress.ok) study.progress = normalizeProgress(await progress.json());
-    }
-    study.chapters = bindChapters(study).length;
-    if (!study.chapters) continue;
-    studies.push(study);
-    await writeStudy(study);
-  }
-}
-
 async function importStudy(file) {
   const text = await file.text();
   const study = parseStudy(text, file.name);
@@ -900,24 +1408,99 @@ async function importProgress(file) {
     return;
   }
   current.progress = normalizeProgress(raw);
+  current.progressCleared = false;
+  if (current.progress.side) current.side = current.progress.side;
   chapters = bindChapters(current);
   await saveCurrent();
   message = "Progress copied onto this phone.";
   render();
 }
 
-async function exportProgress() {
-  const json = JSON.stringify(current.progress, null, 2);
-  const filename = `${current.name}.progress.json`;
+async function exportStudyProgress(study) {
+  if (!study) return;
+  const progress = normalizeProgress(study.progress);
+  if (!progress.side && (study.side === "white" || study.side === "black" || study.side === "auto")) {
+    progress.side = study.side;
+  }
+  const json = JSON.stringify(progress, null, 2);
+  const filename = `${study.name}.progress.json`;
   const file = new File([json], filename, { type: "application/json" });
-  if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-    await navigator.share({ files: [file], title: filename });
-    return;
+  try {
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: filename });
+      return;
+    }
+  } catch (error) {
+    if (error && error.name === "AbortError") return;
   }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
   link.download = filename;
   link.click();
+}
+
+function exportProgress() {
+  if (current) return exportStudyProgress(current);
+}
+
+function clearedProgress(study) {
+  const progress = emptyProgress();
+  const side = study.side || (study.progress && study.progress.side) || "";
+  if (side === "white" || side === "black" || side === "auto") progress.side = side;
+  return progress;
+}
+
+function askConfirm(message, acceptLabel) {
+  return new Promise((resolve) => {
+    $("confirm-text").textContent = message;
+    $("confirm-ok").textContent = acceptLabel;
+    $("confirm").hidden = false;
+    confirmWait = resolve;
+  });
+}
+
+function answerConfirm(accepted) {
+  const resolve = confirmWait;
+  confirmWait = null;
+  $("confirm").hidden = true;
+  if (resolve) resolve(accepted);
+}
+
+async function resetStudyProgress(study) {
+  if (!study) return;
+  const name = study.name || "this study";
+  const accepted = await askConfirm(
+    `Delete the progress for ${name}? This cannot be undone. The chapters stay, and you start again from chapter 1.`,
+    "Delete progress"
+  );
+  if (!accepted) return;
+  study.progress = clearedProgress(study);
+  study.progressCleared = true;
+  study.side = study.progress.side;
+  await writeStudy(study);
+  if (!current || current.id !== study.id) {
+    showHome();
+    return;
+  }
+  stopPlay();
+  closeSheet();
+  chapters = bindChapters(current);
+  index = 0;
+  ply = 0;
+  failed = false;
+  succeeded = false;
+  runMistakes = 0;
+  retryGate = null;
+  lastGateOrder = [];
+  queue = [];
+  queueAt = 0;
+  gate = null;
+  mode = "watch";
+  message = "Progress cleared. Chapter 1 is ready.";
+  $("scope").value = current.progress.training.scope;
+  $("scope-count").value = trainFieldValue(current.progress.training);
+  refreshTrainReady();
+  render();
 }
 
 function randomId() {
@@ -990,8 +1573,37 @@ function preparePieces() {
 }
 
 function fitBoard() {
-  const parentWidth = board.parentElement ? board.parentElement.clientWidth : 360;
-  const css = Math.max(280, Math.min(parentWidth || 360, 720));
+  const stage = $("board-stage");
+  const column = stage ? stage.closest(".board-column") : null;
+  const pane = stage ? stage.closest(".pane-board") : null;
+  const parentWidth = stage ? stage.clientWidth : 360;
+  if (!stage || !column || !pane || parentWidth < 8) return;
+  const wide = window.matchMedia("(min-width: 900px) and (min-height: 700px) and (orientation: landscape)").matches;
+  const scroll = $("chapter-scroll");
+  let used = 0;
+  for (const child of column.children) {
+    if (child === stage || child.hidden) continue;
+    const style = getComputedStyle(child);
+    used += child.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+  }
+  const paneStyle = getComputedStyle(pane);
+  const stageStyle = getComputedStyle(stage);
+  const inner = pane.clientHeight - parseFloat(paneStyle.paddingTop) - parseFloat(paneStyle.paddingBottom);
+  const stageMargin = parseFloat(stageStyle.marginTop) + parseFloat(stageStyle.marginBottom);
+  let reserve = 0;
+  if (!wide && scroll && !scroll.hidden && pane.contains(scroll)) {
+    const scrollStyle = getComputedStyle(scroll);
+    const minList = parseFloat(scrollStyle.minHeight) || 120;
+    const margins = parseFloat(scrollStyle.marginTop) + parseFloat(scrollStyle.marginBottom);
+    const tablet = window.matchMedia("(min-width: 700px) and (min-height: 700px)").matches;
+    const want = tablet ? Math.max(minList, Math.min(260, Math.round(inner * 0.24))) : minList;
+    const boardFloor = Math.round(Math.min(parentWidth, parentWidth * 0.86));
+    const maxReserve = Math.max(minList, inner - used - stageMargin - boardFloor);
+    reserve = Math.min(want, maxReserve) + margins;
+  }
+  const room = inner - used - stageMargin - reserve;
+  const css = Math.floor(Math.min(parentWidth, Math.max(room, 0)));
+  if (css < 64) return;
   boardDpr = Math.min(window.devicePixelRatio || 1, 3);
   piecePx = Math.max(40, Math.floor((css * boardDpr) / 8));
   const sizePx = piecePx * 8;
@@ -1000,12 +1612,22 @@ function fitBoard() {
   const cssSize = sizePx / boardDpr;
   board.style.width = `${cssSize}px`;
   board.style.height = `${cssSize}px`;
+  column.style.setProperty("--board-size", `${cssSize}px`);
+  if (wide && scroll && !scroll.hidden) {
+    column.style.flex = "0 0 auto";
+    column.style.width = `${Math.ceil(cssSize)}px`;
+  } else {
+    column.style.flex = "";
+    column.style.width = "";
+  }
   squareCss = cssSize / 8;
   preparePieces();
   if (current) drawBoard();
 }
 
 $("back").addEventListener("click", showHome);
+$("tab-board").addEventListener("click", () => showStudyTab("board"));
+$("tab-stats").addEventListener("click", () => showStudyTab("stats"));
 $("import-study").addEventListener("change", (event) => {
   const file = event.target.files[0];
   event.target.value = "";
@@ -1017,8 +1639,15 @@ $("import-progress").addEventListener("change", (event) => {
   if (file) importProgress(file);
 });
 $("export-progress").addEventListener("click", exportProgress);
+$("export-stats").addEventListener("click", exportProgress);
+$("reset-progress").addEventListener("click", () => resetStudyProgress(current));
 $("delete-study").addEventListener("click", async () => {
-  if (!current || !confirm(`Delete ${current.name} from this phone?`)) return;
+  if (!current) return;
+  const accepted = await askConfirm(
+    `Delete ${current.name} from this phone? This cannot be undone.`,
+    "Delete from this phone"
+  );
+  if (!accepted) return;
   await removeStudy(current.id);
   studies = studies.filter((study) => study.id !== current.id);
   showHome();
@@ -1026,9 +1655,37 @@ $("delete-study").addEventListener("click", async () => {
 $("mode-watch").addEventListener("click", () => { closeSheet(); setMode("watch"); });
 $("mode-preview").addEventListener("click", () => { closeSheet(); setMode("preview"); });
 $("mode-train").addEventListener("click", () => { closeSheet(); setMode("train"); });
+$("mode-test").addEventListener("click", () => { closeSheet(); setMode("test"); });
 $("menu").addEventListener("click", () => { $("sheet").hidden = !$("sheet").hidden; });
 $("sheet-close").addEventListener("click", closeSheet);
 $("sheet").addEventListener("click", (event) => { if (event.target === $("sheet")) closeSheet(); });
+$("open-live").addEventListener("click", showLive);
+$("live-play").addEventListener("click", toggleLive);
+$("live-reset").addEventListener("click", resetLive);
+$("live-facing").addEventListener("click", () => setLiveFacing(liveFacing === "side" ? "across" : "side"));
+loadClick();
+$("live-face-across").addEventListener("click", () => setLiveFacing("across"));
+$("live-face-side").addEventListener("click", () => setLiveFacing("side"));
+$("live-settings").addEventListener("click", openLiveSettings);
+$("live-ok").addEventListener("click", applyLiveSettings);
+$("live-sheet-backdrop").addEventListener("click", () => { $("live-sheet").hidden = true; });
+$("live-home").addEventListener("click", showHome);
+$("live-top").addEventListener("click", () => tapLive("b"));
+$("live-bottom").addEventListener("click", () => tapLive("w"));
+$("live-sound").addEventListener("click", () => {
+  liveSound = !liveSound;
+  saveLiveSettings();
+  paintLive();
+});
+$("live-minutes").addEventListener("input", () => {
+  $("live-minutes-value").textContent = $("live-minutes").value;
+});
+$("live-increment").addEventListener("input", () => {
+  $("live-increment-value").textContent = $("live-increment").value;
+});
+$("confirm-cancel").addEventListener("click", () => answerConfirm(false));
+$("confirm-ok").addEventListener("click", () => answerConfirm(true));
+$("confirm").addEventListener("click", (event) => { if (event.target === $("confirm")) answerConfirm(false); });
 $("play").addEventListener("click", () => startPlay(false));
 $("play-all").addEventListener("click", () => startPlay(true));
 function goTo(target) {
@@ -1054,28 +1711,26 @@ $("flip").addEventListener("click", () => setSide(trainee() === "b" ? "white" : 
 $("side-white").addEventListener("click", () => setSide("white"));
 $("side-black").addEventListener("click", () => setSide("black"));
 $("side-auto").addEventListener("click", () => setSide("auto"));
-$("speed").addEventListener("click", () => {
-  speed = speed === "fast" ? "slow" : "fast";
-  render();
-});
-$("scope").addEventListener("change", () => {
-  current.progress.training.scope = $("scope").value;
-  saveCurrent();
-});
-$("scope-count").addEventListener("change", () => {
-  current.progress.training.count = Math.max(1, Number($("scope-count").value) || 10);
-  saveCurrent();
-});
+$("speed-slow").addEventListener("click", () => { speed = "slow"; render(); });
+$("speed-fast").addEventListener("click", () => { speed = "fast"; render(); });
+$("scope").addEventListener("change", () => markTrainReady(""));
+$("scope-count").addEventListener("input", () => markTrainReady(""));
+$("apply-train").addEventListener("click", applyTraining);
 board.addEventListener("pointerdown", onPointerDown);
 board.addEventListener("pointermove", onPointerMove);
 board.addEventListener("pointerup", onPointerUp);
 board.addEventListener("pointercancel", onPointerUp);
 board.addEventListener("contextmenu", (event) => event.preventDefault());
-window.addEventListener("resize", fitBoard);
+window.addEventListener("resize", () => requestAnimationFrame(() => fitBoard()));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") tickClock();
+});
+window.matchMedia("(min-width: 900px) and (min-height: 700px) and (orientation: landscape)").addEventListener("change", () => {
+  requestAnimationFrame(() => fitBoard());
+});
 
 loadPieces().then(async () => {
   studies = await readStudies();
-  await seedBundled();
   fitBoard();
   showHome();
 });

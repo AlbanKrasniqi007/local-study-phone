@@ -5,7 +5,7 @@
   "description": "Offline phone app for Local Study preview, training, and playback.",
   "type": "module",
   "scripts": {
-    "test": "node --test tests/progress.test.js tests/pgn-smoke.js"
+    "test": "node --test tests/progress.test.js tests/pgn-smoke.js tests/clock.test.js"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.0",

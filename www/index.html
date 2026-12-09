@@ -9,94 +9,224 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <header>
-    <button id="back" type="button" hidden>Studies</button>
+  <header id="app-header">
+    <button id="back" type="button" hidden aria-label="Studies">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+    </button>
     <h1 id="title">Local Study</h1>
+    <button id="menu" type="button" hidden aria-label="More">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18" cy="12" r="1.7" fill="currentColor"/></svg>
+    </button>
   </header>
   <main id="home">
-    <p class="lead">Preview, training, and playback stay on this phone. Nothing is sent to a server.</p>
-    <div class="row">
-      <label class="file">
-        Import study
-        <input id="import-study" type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain">
-      </label>
-    </div>
-    <p class="hint">On the computer, copy a study from <span class="path">AppData\Local\LichessLocalStudy\studies</span>. Import the <span class="path">.pgn</span>, then the <span class="path">.progress.json</span> with the same name.</p>
+    <p class="lead">Lines stay on this phone. Nothing is sent to a server.</p>
+    <button id="open-live" type="button" class="play-live">Chess clock</button>
+    <label class="file primary">
+      Import study
+      <input id="import-study" type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain">
+    </label>
+    <details class="import-help">
+      <summary>Bring a study from the computer</summary>
+      <p class="hint">Copy a study from <span class="path">AppData\Local\LichessLocalStudy\studies</span>. Import the <span class="path">.pgn</span>, then the <span class="path">.progress.json</span> with the same name. Export writes that same progress file, so a new app or the computer can pick up where you left off.</p>
+    </details>
     <ul id="study-list"></ul>
   </main>
   <main id="study" hidden>
-    <p id="reps"></p>
-    <canvas id="board" width="360" height="360"></canvas>
-    <div class="board-bar">
-      <button id="to-start" type="button" aria-label="Start">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 5h2.2v14H5zm13.2 1.2L9.2 12l9 5.8z"/></svg>
-      </button>
-      <button id="backward" type="button" aria-label="Back one move">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5 8 12l6.5 6.5"/></svg>
-      </button>
-      <button id="play" type="button" aria-label="Play">
-        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l12-7z"/></svg>
-        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
-      </button>
-      <button id="play-all" type="button" aria-label="Play all">
-        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5v14l8.5-7zm9 0v14l8.5-7z"/></svg>
-        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 5h3.5v14H5zm5.2 0H14v14H10.2zm5.3 0H19v14h-3.5z"/></svg>
-      </button>
-      <button id="forward" type="button" aria-label="Forward one move">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
-      </button>
-      <button id="to-end" type="button" aria-label="End">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5.8 6.2 14.8 12l-9 5.8zM17 5h2.2v14H17z"/></svg>
-      </button>
-      <button id="flip" type="button" aria-label="Flip">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 7H3v5m14 5h4v-5M7 7l2.5-2.5M17 17l-2.5 2.5"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M7 8.5A6.5 6.5 0 0 1 17 8m0 7.5A6.5 6.5 0 0 1 7 16"/></svg>
-      </button>
-      <button id="menu" type="button" aria-label="More">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="18" cy="12" r="1.7" fill="currentColor"/></svg>
-      </button>
-    </div>
-    <p id="status"></p>
-    <div id="verdict" hidden></div>
-    <ul id="chapters"></ul>
+    <section id="pane-board" class="pane pane-board">
+      <div class="board-column">
+      <div class="board-copy">
+        <p id="chapter-label" class="chapter-label"></p>
+        <p id="reps"></p>
+        <p id="status"></p>
+      </div>
+      <div id="board-stage">
+        <canvas id="board" width="360" height="360"></canvas>
+      </div>
+      <div id="verdict" hidden></div>
+      <div id="board-bar" class="board-bar">
+        <button id="to-start" type="button" aria-label="Start">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 5h2.2v14H5zm13.2 1.2L9.2 12l9 5.8z"/></svg>
+        </button>
+        <button id="backward" type="button" aria-label="Back one move">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+        </button>
+        <button id="play" type="button" aria-label="Play">
+          <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l12-7z"/></svg>
+          <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+        </button>
+        <button id="forward" type="button" aria-label="Forward one move">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9.5 5.5 16 12l-6.5 6.5"/></svg>
+        </button>
+        <button id="to-end" type="button" aria-label="End">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5.8 6.2 14.8 12l-9 5.8zM17 5h2.2v14H17z"/></svg>
+        </button>
+        <button id="play-all" type="button" aria-label="Play all">
+          <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 5v14l8.5-7zm9 0v14l8.5-7z"/></svg>
+          <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 5h3.5v14H5zm5.2 0H14v14H10.2zm5.3 0H19v14h-3.5z"/></svg>
+        </button>
+        <button id="flip" type="button" aria-label="Flip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 7H3v5m14 5h4v-5M7 7l2.5-2.5M17 17l-2.5 2.5"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M7 8.5A6.5 6.5 0 0 1 17 8m0 7.5A6.5 6.5 0 0 1 7 16"/></svg>
+        </button>
+      </div>
+      <div class="modes" role="tablist" aria-label="How to study">
+        <button id="mode-watch" type="button">Watch</button>
+        <button id="mode-preview" type="button">Preview</button>
+        <button id="mode-train" type="button">Train</button>
+        <button id="mode-test" type="button">Test</button>
+      </div>
+      </div>
+      <div id="chapter-scroll" class="chapter-scroll">
+        <p class="hint pane-note">A clean preview, from the first move to the last, counts toward 10. Ten clean runs open the next chapter.</p>
+        <ul id="chapters"></ul>
+      </div>
+    </section>
+    <section id="pane-stats" class="pane" hidden>
+      <section id="stats" class="stats" aria-label="Statistics">
+        <div class="stat stat-streak">
+          <strong id="stat-streak">0</strong>
+          <span>Streak</span>
+          <em id="stat-streak-note">Today is still open</em>
+        </div>
+        <div class="stat">
+          <strong id="stat-today">0</strong>
+          <span>Left today</span>
+          <em id="stat-today-note"></em>
+        </div>
+        <div class="stat">
+          <strong id="stat-learned">0</strong>
+          <span>Learned</span>
+          <em id="stat-learned-note"></em>
+        </div>
+        <div class="stat">
+          <strong id="stat-left">0</strong>
+          <span>Left to learn</span>
+          <em id="stat-left-note"></em>
+        </div>
+      </section>
+      <p class="hint pane-note">A chapter counts as learned after 10 previews with no mistakes. After every 10 learned chapters, the test asks for all of them. Pass it to open the next ones.</p>
+      <button id="export-stats" type="button">Export progress</button>
+    </section>
+    <nav class="tabs" aria-label="Study sections">
+      <button id="tab-board" type="button" class="tab-on" aria-selected="true">Board</button>
+      <button id="tab-stats" type="button" aria-selected="false">Stats</button>
+    </nav>
     <div id="sheet" class="sheet" hidden>
       <div class="sheet-card">
         <div class="sheet-head">
           <h2>More</h2>
           <button id="sheet-close" type="button" aria-label="Close">✕</button>
         </div>
-        <div class="controls">
-          <button id="mode-watch" type="button">Watch</button>
-          <button id="mode-preview" type="button">Preview</button>
-          <button id="mode-train" type="button">Train</button>
-          <button id="speed" type="button">Fast</button>
-        </div>
+        <p class="group-label">You play</p>
         <div class="controls">
           <button id="side-white" type="button">White</button>
           <button id="side-black" type="button">Black</button>
-          <button id="side-auto" type="button">Each chapter</button>
+          <button id="side-auto" type="button">Automatic</button>
         </div>
+        <p class="hint">Automatic uses the color stored on each chapter. White or Black plays every chapter from that side, and you can switch back.</p>
+        <p class="group-label">Playback</p>
+        <div class="controls">
+          <button id="speed-slow" type="button">Slow</button>
+          <button id="speed-fast" type="button" class="mode-on">Fast</button>
+        </div>
+        <p class="group-label">Training</p>
         <div class="row">
-          <label class="select">Training
+          <label class="select">Lines
             <select id="scope">
               <option value="learned">Learned lines</option>
               <option value="count">First lines</option>
               <option value="full">Every line</option>
             </select>
           </label>
-          <label class="select">How many
-            <input id="scope-count" type="number" min="1" max="10000" value="10">
+          <label class="select">Chapters
+            <input id="scope-count" type="text" inputmode="text" placeholder="10 or 20-30" value="10" autocomplete="off">
           </label>
         </div>
-        <div class="row">
+        <button id="apply-train" type="button">Apply</button>
+        <p id="train-ready" class="train-ready" hidden></p>
+        <p class="hint">Apply checks the chapters. A number such as 10 is how many open lines. 20-30 means chapters 20 through 30. Train uses the last choice that applied.</p>
+        <p class="group-label">This study</p>
+        <div class="stack">
           <label class="file">Import progress
             <input id="import-progress" type="file" accept=".json,application/json">
           </label>
-          <button id="export-progress" type="button">Save progress</button>
-          <button id="delete-study" type="button">Delete</button>
+          <button id="export-progress" type="button">Export progress</button>
+          <button id="reset-progress" type="button">Delete progress</button>
+          <button id="delete-study" type="button">Delete from this phone</button>
         </div>
       </div>
     </div>
+    <p id="toast" class="toast" hidden></p>
   </main>
+  <main id="live" class="face-across" hidden>
+    <button id="live-top" type="button" class="live-face" data-side="b">
+      <span class="live-face-turn">
+        <span class="live-side-name">Black</span>
+        <strong id="live-time-top" class="live-time"><span class="live-digits">5:00</span></strong>
+        <span class="live-meta">
+          <span id="live-inc-top" class="live-inc"></span>
+          <span id="live-moves-top" class="live-moves">0 moves</span>
+        </span>
+      </span>
+    </button>
+    <div class="live-bar">
+      <button id="live-play" type="button" aria-label="Play">
+        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l12-7z"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 5h4.2v14H6zm7.6 0H18v14h-4.4z"/></svg>
+      </button>
+      <button id="live-reset" type="button">Reset</button>
+      <button id="live-facing" type="button" aria-label="Players across the table">
+        <svg class="icon-across" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="14" width="16" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <svg class="icon-side" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="16" rx="1.6" fill="none" stroke="currentColor" stroke-width="2"/><rect x="14" y="4" width="6" height="16" rx="1.6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      </button>
+      <button id="live-settings" type="button" aria-label="Time control">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.2 7.2 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.22-1.14.54-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.23.4.32.64.22l2.39-.96c.49.4 1.04.72 1.63.94l.36 2.54c.05.24.25.42.5.42h3.84c.25 0 .45-.18.5-.42l.36-2.54c.59-.22 1.14-.54 1.63-.94l2.39.96c.24.1.51 0 .64-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8a3.5 3.5 0 0 1 0 7.5z"/></svg>
+      </button>
+      <button id="live-sound" type="button" aria-label="Sound" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9h3.2L11 5.5v13L7.2 15H4z"/><path class="sound-waves" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15 9.2a3.6 3.6 0 0 1 0 5.6M17.4 7a6.2 6.2 0 0 1 0 10"/><path class="sound-off" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m16 9 5 6m0-6-5 6"/></svg>
+      </button>
+      <button id="live-home" type="button" aria-label="Home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 11.5 12 4l8 7.5V20H4z"/></svg>
+      </button>
+    </div>
+    <button id="live-bottom" type="button" class="live-face" data-side="w">
+      <span class="live-face-turn">
+        <span class="live-side-name">White</span>
+        <strong id="live-time-bottom" class="live-time"><span class="live-digits">5:00</span></strong>
+        <span class="live-meta">
+          <span id="live-inc-bottom" class="live-inc"></span>
+          <span id="live-moves-bottom" class="live-moves">0 moves</span>
+        </span>
+      </span>
+    </button>
+    <div id="live-sheet" class="live-sheet" hidden>
+      <button id="live-sheet-backdrop" type="button" class="live-sheet-backdrop" aria-label="Close"></button>
+      <div class="live-sheet-card">
+        <p class="group-label">Players</p>
+        <div class="live-facing-choices">
+          <button id="live-face-across" type="button">Across</button>
+          <button id="live-face-side" type="button">Sides</button>
+        </div>
+        <p class="hint">Only the time turns. Across is for the player at the far end. Sides is for a player on the left and a player on the right.</p>
+        <p class="group-label">Time</p>
+        <label>Minutes per side: <strong id="live-minutes-value">5</strong>
+          <input id="live-minutes" type="range" min="1" max="60" step="1" value="5">
+        </label>
+        <label>Increment in seconds: <strong id="live-increment-value">0</strong>
+          <input id="live-increment" type="range" min="0" max="30" step="1" value="0">
+        </label>
+        <button id="live-ok" type="button">OK</button>
+      </div>
+    </div>
+  </main>
+  <div id="confirm" class="confirm" hidden>
+    <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirm-text">
+      <p id="confirm-text"></p>
+      <div class="controls">
+        <button id="confirm-cancel" type="button">Cancel</button>
+        <button id="confirm-ok" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
   <script type="module" src="app.js"></script>
 </body>
 </html>
