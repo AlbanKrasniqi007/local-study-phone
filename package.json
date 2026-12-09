@@ -10,6 +10,7 @@
   "dependencies": {
     "@capacitor/android": "^6.2.0",
     "@capacitor/core": "^6.2.0",
+    "@capacitor/ios": "^6.2.4",
     "chess.js": "0.13.4"
   },
   "devDependencies": {

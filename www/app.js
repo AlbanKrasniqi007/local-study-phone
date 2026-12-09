@@ -388,16 +388,15 @@ function paintStudy() {
     list.append(item);
   });
   list.dataset.index = String(index);
-  if (scroller) {
-    scroller.scrollTop = savedScroll;
-    if (previousIndex !== String(index)) {
-      const currentButton = list.querySelector("button.current");
-      if (currentButton) {
-        const box = scroller.getBoundingClientRect();
-        const row = currentButton.getBoundingClientRect();
-        if (row.top < box.top) scroller.scrollTop -= box.top - row.top + 8;
-        else if (row.bottom > box.bottom) scroller.scrollTop += row.bottom - box.bottom + 8;
-      }
+  if (!scroller) return;
+  scroller.scrollTop = savedScroll;
+  if (previousIndex !== String(index)) {
+    const currentButton = list.querySelector("button.current");
+    if (currentButton) {
+      const box = scroller.getBoundingClientRect();
+      const row = currentButton.getBoundingClientRect();
+      if (row.top < box.top) scroller.scrollTop -= box.top - row.top + 8;
+      else if (row.bottom > box.bottom) scroller.scrollTop += row.bottom - box.bottom + 8;
     }
   }
 }

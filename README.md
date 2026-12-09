@@ -1,14 +1,16 @@
-# Local Study for Android
+# Local Study
 
 An offline app for preview, the training draw, chapter unlocks, and playing through every chapter. Studies and progress stay on the phone. The progress file is the same one Local Study uses on the computer.
 
 ## Install
 
-Open the [phone release](https://github.com/AlbanKrasniqi007/local-study-phone/releases/tag/phone) on the phone and download `LocalStudy.apk`. Android will ask you to allow installation from the browser. The app does not need a connection after that.
+Open the [phone release](https://github.com/AlbanKrasniqi007/local-study-phone/releases/tag/phone).
 
-This build installs on Android. An iPhone cannot install an app from GitHub.
+Android: download `LocalStudy.apk` and open it. Android asks you to allow installation from the browser. The app needs no connection after that, and a later download updates it in place.
 
-The Vienna Gambit study is already in the app, with the progress that was saved on the computer. Other studies still come across as files.
+iPhone: download `LocalStudy.ipa` and install it with [Sideloadly](https://sideloadly.io) or [AltStore](https://altstore.io), using an Apple ID. Safari leaves an IPA unopened. A free Apple ID install lasts 7 days, then Sideloadly or AltStore can refresh it.
+
+A new install starts empty until a study is imported.
 
 ## Bring a study from the computer
 
