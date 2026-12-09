@@ -28,10 +28,23 @@ jobs:
         run: python scripts/apply_icon.py
       - name: Copy the app into the Android project
         run: npx cap sync android
+      - name: Sign with the same key so an update can replace the app
+        env:
+          LOCAL_STUDY_STORE_PASSWORD: ${{ secrets.LOCAL_STUDY_STORE_PASSWORD }}
+          LOCAL_STUDY_KEY_PASSWORD: ${{ secrets.LOCAL_STUDY_KEY_PASSWORD }}
+          LOCAL_STUDY_KEYSTORE_B64: ${{ secrets.LOCAL_STUDY_KEYSTORE_B64 }}
+        run: |
+          export VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          python scripts/prepare_android_update.py
       - name: Build the installable app
+        env:
+          LOCAL_STUDY_STORE_PASSWORD: ${{ secrets.LOCAL_STUDY_STORE_PASSWORD }}
+          LOCAL_STUDY_KEY_PASSWORD: ${{ secrets.LOCAL_STUDY_KEY_PASSWORD }}
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - name: Name the download
         run: cp android/app/build/outputs/apk/debug/app-debug.apk LocalStudy.apk
+      - name: Point the phone release at this commit
+        run: git push origin "HEAD:refs/tags/phone" --force
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: phone
@@ -39,5 +52,4 @@ jobs:
           files: LocalStudy.apk
           make_latest: true
           body: |
-            Download LocalStudy.apk on an Android phone and open it to install.
-            The app works offline. Import a .pgn and its .progress.json from the computer.
+            Download LocalStudy.apk on the phone and open it. Android can update this app in place. Studies already on the phone, and their progress, stay there. A new install starts empty until a study is imported.
